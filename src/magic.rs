@@ -133,15 +133,19 @@ impl MagicKey {
         let rule = self.rules.remove(leading);
 
         if let Some(output) = &rule {
-            if leading.len() == self.max_leading_length() {
-                self.max_leading_length =
-                    self.rules.keys().map(String::len).max().unwrap_or_default();
+            if leading.chars().count() == self.max_leading_length() {
+                self.max_leading_length = self
+                    .rules
+                    .keys()
+                    .map(|leading| leading.chars().count())
+                    .max()
+                    .unwrap_or_default();
             }
-            if output.len() == self.max_output_length() {
+            if output.chars().count() == self.max_output_length() {
                 self.max_output_length = self
                     .rules
                     .values()
-                    .map(String::len)
+                    .map(|output| output.chars().count())
                     .max()
                     .unwrap_or_default();
             }
@@ -235,5 +239,22 @@ mod tests {
         };
 
         assert_eq!(magic, reference);
+    }
+
+    #[test]
+    fn remove_non_ascii_rule() {
+        let mut key = MagicKey::new("mgc");
+        key.add_rule("é", "ß");
+        key.add_rule("éé", "ßß");
+
+        key.remove_rule("éé");
+
+        assert_eq!(key.max_leading_length(), 1);
+        assert_eq!(key.max_output_length(), 1);
+
+        key.remove_rule("é");
+
+        assert_eq!(key.max_leading_length(), 0);
+        assert_eq!(key.max_output_length(), 0);
     }
 }
