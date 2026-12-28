@@ -51,14 +51,14 @@ impl KeyPos {
     }
 
     pub fn pos(&self) -> Pos {
-        self.pos.clone()
+        self.pos
     }
 }
 
 impl From<dof::KeyPos> for KeyPos {
     fn from(kp: dof::KeyPos) -> Self {
         Self {
-            layer: kp.layer.into(),
+            layer: kp.layer,
             pos: kp.pos.into(),
         }
     }
