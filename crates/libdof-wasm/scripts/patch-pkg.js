@@ -16,7 +16,7 @@ Object.assign(pkg, {
   license: "Apache-2.0",
   repository: {
     type: "git",
-    url: "https://github.com/O-X-E-Y/libdof",
+    url: "https://github.com/o-x-e-y/libdof",
   },
   keywords: ["keyboard", "layout", "dof", "wasm", "parser"],
   sideEffects: ["./libdof_wasm.js"],
