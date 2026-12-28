@@ -1,3 +1,4 @@
+mod adaptive;
 mod combos;
 mod data_types;
 mod keyboard;
@@ -11,6 +12,7 @@ use libdof::Keyboard as _;
 use libdof::prelude as libdof;
 use wasm_bindgen::prelude::*;
 
+use adaptive::*;
 use combos::*;
 use data_types::*;
 use keyboard::*;
@@ -142,6 +144,11 @@ impl Dof {
     /// Returns the magic keys as a `Magic` class instance.
     pub fn magic(&self) -> Magic {
         Magic(self.0.magic().clone())
+    }
+
+    /// Returns the adaptive swaps as an `Adaptive` class instance.
+    pub fn adaptive(&self) -> Adaptive {
+        Adaptive(self.0.adaptive().clone())
     }
 
     /// Returns the combos as a `Record<string, ComboEntry[]>`.

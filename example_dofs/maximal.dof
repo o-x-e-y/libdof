@@ -51,6 +51,10 @@
             "more": " magic"
         }
     },
+    "adaptive": {
+        "u": ["e o"],
+        "abc": ["x y z", ", ."]
+    },
     "board": [
         "k    k k k k k   k k k k k k k 2k",
         "1.5k  k k k k k   k k k k k k k 1.5k",

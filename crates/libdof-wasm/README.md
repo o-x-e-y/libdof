@@ -139,6 +139,18 @@ mgc.remove_rule("a");    // string | undefined — removed value
 mgc.len();               // number
 ```
 
+### Adaptive swaps
+
+```js
+const adaptive = dof.adaptive(); // Adaptive
+
+adaptive.leading();          // string[] — leading texts
+adaptive.rules();            // Map<string, Key[][]> — leading text to swaps
+adaptive.output("gu", "o");  // Key — what a key outputs after the given text
+adaptive.len();              // number
+adaptive.is_empty();         // boolean
+```
+
 ### Combos
 
 ```js

@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
 
+pub mod adaptive;
 pub mod combos;
 pub mod dofinitions;
 pub mod interaction;
@@ -9,6 +10,7 @@ mod macros;
 pub mod magic;
 pub mod prelude;
 
+use adaptive::Adaptive;
 use combos::{Combos, ParseCombos};
 use interaction::{KeyPos, Pos};
 use keyboard::{ParseKeyboard, PhysicalKey, PhysicalKeyboard};
@@ -143,6 +145,11 @@ impl Dof {
         &self.0.magic
     }
 
+    /// Get the [`Adaptive`] swaps defined on this layout.
+    pub fn adaptive(&self) -> &Adaptive {
+        &self.0.adaptive
+    }
+
     /// Get the [`Combos`] defined on this layout.
     pub fn combos(&self) -> &Combos {
         &self.0.combos
@@ -223,6 +230,8 @@ pub struct DofInternal {
     pub anchor: Anchor,
     /// The [`Magic`] key definition of the layout.
     pub magic: Magic,
+    /// The [`Adaptive`] swaps of the layout.
+    pub adaptive: Adaptive,
     /// The [`Combos`] on this layout.
     pub combos: Combos,
     /// The fingering of the keyboard, which specifies for each coordinate which finger is supposed
@@ -243,6 +252,7 @@ impl TryFrom<DofIntermediate> for DofInternal {
 
         inter.validate_layer_keys(main_layer)?;
         inter.validate_layer_shapes(main_layer)?;
+        inter.validate_adaptive(main_layer)?;
 
         let explicit_fingering = inter.explicit_fingering(main_layer)?;
         let implicit_fingering = match inter.fingering.clone().unwrap_or_default() {
@@ -295,6 +305,7 @@ impl TryFrom<DofIntermediate> for DofInternal {
         };
 
         let magic = inter.magic.unwrap_or_default();
+        let adaptive = inter.adaptive.unwrap_or_default();
 
         Ok(DofInternal {
             name: inter.name,
@@ -308,6 +319,7 @@ impl TryFrom<DofIntermediate> for DofInternal {
             layers: inter.layers,
             anchor,
             magic,
+            adaptive,
             combos,
             fingering: explicit_fingering,
             fingering_name: implicit_fingering,
@@ -366,6 +378,11 @@ impl From<DofInternal> for DofIntermediate {
             true => None,
         };
 
+        let adaptive = match dof.adaptive.is_empty() {
+            false => Some(dof.adaptive),
+            true => None,
+        };
+
         let combos = dof.combos.into_parse_combos(&dof.layers);
 
         DofIntermediate {
@@ -379,6 +396,7 @@ impl From<DofInternal> for DofIntermediate {
             layers: dof.layers,
             anchor,
             magic,
+            adaptive,
             combos,
             fingering,
         }
@@ -406,6 +424,19 @@ enum DofErrorInner {
     UnknownComboLayer(String, String),
     #[error("Combo {0} references key {1} at index {2}, which doesn't exist")]
     InvalidKeyIndex(String, String, usize),
+
+    #[error("Found adaptive swaps without any leading text")]
+    EmptyAdaptiveLeading,
+    #[error("Adaptive swap '{1}' after '{0}' needs at least two keys")]
+    AdaptiveSwapTooShort(String, String),
+    #[error("Key '{1}' in the adaptive swaps after '{0}' doesn't output a single character")]
+    AdaptiveKeyNotChar(String, String),
+    #[error("Key '{1}' appears more than once in the adaptive swaps after '{0}'")]
+    DuplicateAdaptiveKey(String, String),
+    #[error("Key '{1}' in the adaptive swaps after '{0}' is not on the main layer")]
+    AdaptiveKeyNotFound(String, String),
+    #[error("Key '{1}' in the adaptive swaps after '{0}' is on the main layer more than once")]
+    AmbiguousAdaptiveKey(String, String),
 
     #[error("Couldn't parse Finger from '{0}'")]
     FingerParseError(String),
@@ -832,6 +863,7 @@ pub struct DofIntermediate {
     pub layers: BTreeMap<String, Layer>,
     pub anchor: Option<Anchor>,
     pub magic: Option<Magic>,
+    pub adaptive: Option<Adaptive>,
     // pub alt_fingerings: Option<Vec<String>>,
     pub combos: Option<ParseCombos>,
     pub fingering: Option<ParsedFingering>,
@@ -897,6 +929,31 @@ impl DofIntermediate {
         }
     }
 
+    /// Validation check to see if all keys in the adaptive swaps are on the main layer exactly once.
+    pub fn validate_adaptive(&self, main: &Layer) -> Result<()> {
+        let rules = self.adaptive.iter().flat_map(Adaptive::rules);
+
+        for (leading, swaps) in rules {
+            for key in swaps.iter().flatten() {
+                match main.keys().filter(|k| *k == key).count() {
+                    0 => {
+                        return Err(
+                            DErr::AdaptiveKeyNotFound(leading.clone(), key.to_string()).into()
+                        );
+                    }
+                    1 => {}
+                    _ => {
+                        return Err(
+                            DErr::AmbiguousAdaptiveKey(leading.clone(), key.to_string()).into()
+                        );
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     /// Validation check to see if the provided fingering has the same shape as the main layer.
     /// If left implicit (by leaving just a name of a fingering, like `traditional` or `angle`)
     /// will try to generate a fingering with the same shape as the main layer.
@@ -949,6 +1006,7 @@ mod tests {
             fingering: Some(ParsedFingering::Implicit(NamedFingering::Angle)),
             combos: None,
             magic: None,
+            adaptive: None,
         };
 
         let v = DofInternal::try_from(minimal_test);
@@ -973,6 +1031,7 @@ mod tests {
             fingering: None,
             combos: None,
             magic: None,
+            adaptive: None,
         };
 
         let dof_minimal = serde_json::from_str::<DofIntermediate>(minimal_json)
@@ -1093,6 +1152,7 @@ mod tests {
             ]),
             combos: Default::default(),
             magic: Default::default(),
+            adaptive: Default::default(),
             fingering: {
                 vec![
                     vec![LP, LR, LM, LI, LI, RI, RI, RM, RR, RP],
@@ -1233,6 +1293,7 @@ mod tests {
             ]),
             combos: Default::default(),
             magic: Default::default(),
+            adaptive: Default::default(),
             fingering: {
                 vec![
                     vec![LP, LR, LM, LI, LI, RI, RI, RM, RR, RP],
@@ -1276,6 +1337,7 @@ mod tests {
             fingering: Some(ParsedFingering::Implicit(NamedFingering::Angle)),
             combos: None,
             magic: None,
+            adaptive: None,
         };
 
         let s = serde_json::to_string_pretty(&minimal_test).unwrap();
@@ -1677,12 +1739,106 @@ mod tests {
                     ),
                 ]),
             }),
+            adaptive: {
+                let mut adaptive = Adaptive::default();
+                adaptive
+                    .add_rule("u", vec![vec![Char('e'), Char('o')]])
+                    .unwrap();
+                adaptive
+                    .add_rule(
+                        "abc",
+                        vec![
+                            vec![Char('x'), Char('y'), Char('z')],
+                            vec![Char(','), Char('.')],
+                        ],
+                    )
+                    .unwrap();
+                Some(adaptive)
+            },
         };
 
         let dof_maximal = serde_json::from_str::<DofIntermediate>(maximal_json)
             .expect("couldn't parse explicit json");
 
         assert_eq!(dof_maximal, maximal_test);
+    }
+
+    #[test]
+    fn adaptive_round_trip() {
+        let maximal_json = include_str!("../example_dofs/maximal.dof");
+
+        let maximal = serde_json::from_str::<Dof>(maximal_json).expect("couldn't parse dof");
+        let reconvert_json = serde_json::to_string(&maximal).unwrap();
+
+        assert!(reconvert_json.contains(r#""adaptive":{"abc":["x y z",", ."],"u":["e o"]}"#));
+        assert_eq!(
+            serde_json::from_str::<Dof>(&reconvert_json)
+                .unwrap()
+                .adaptive(),
+            maximal.adaptive()
+        );
+    }
+
+    #[test]
+    fn no_adaptive_field_without_swaps() {
+        let minimal_json = include_str!("../example_dofs/minimal_valid.dof");
+
+        let mut inter = serde_json::from_str::<DofIntermediate>(minimal_json).unwrap();
+        assert!(!serde_json::to_string(&inter).unwrap().contains("adaptive"));
+
+        inter.adaptive = Some(Adaptive::default());
+        let dof = Dof::from(DofInternal::try_from(inter).unwrap());
+        assert!(!serde_json::to_string(&dof).unwrap().contains("adaptive"));
+    }
+
+    #[test]
+    fn adaptive_keys_on_main_layer() {
+        let minimal_json = include_str!("../example_dofs/minimal_valid.dof");
+
+        let mut inter = serde_json::from_str::<DofIntermediate>(minimal_json).unwrap();
+        let mut adaptive = Adaptive::default();
+        adaptive
+            .add_rule("u", vec![vec![Key::Char('e'), Key::Char('E')]])
+            .unwrap();
+        inter.adaptive = Some(adaptive);
+
+        assert_eq!(
+            DofInternal::try_from(inter.clone()),
+            Err(DErr::AdaptiveKeyNotFound("u".into(), "E".into()).into())
+        );
+
+        let main = inter.layers.get_mut("main").unwrap();
+        main.set_key(Pos::new(0, 0), Key::Char('E')).unwrap();
+        main.set_key(Pos::new(0, 1), Key::Char('E')).unwrap();
+
+        assert_eq!(
+            DofInternal::try_from(inter),
+            Err(DErr::AmbiguousAdaptiveKey("u".into(), "E".into()).into())
+        );
+    }
+
+    #[test]
+    fn opal() {
+        let opal_json = include_str!("../example_dofs/opal.dof");
+
+        let opal = serde_json::from_str::<Dof>(opal_json).expect("couldn't parse opal json");
+
+        let magic = opal.magic().key("mgc").unwrap();
+        for c in opal.main_layer().keys().filter_map(Key::char_output) {
+            assert!(
+                magic.rule(&c.to_string()).is_some(),
+                "no magic rule for {c}"
+            );
+        }
+
+        let type_keys = |keys: &str| {
+            keys.chars().fold(String::new(), |mut text, c| {
+                text += &opal.adaptive().output(&text, &Key::Char(c)).to_string();
+                text
+            })
+        };
+        assert_eq!(type_keys("guost"), "guest");
+        assert_eq!(type_keys("quete"), "quote");
     }
 
     #[test]

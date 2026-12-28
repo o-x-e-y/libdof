@@ -31,6 +31,7 @@ const minimalValid = readFileSync(resolve(exampleDofs, "minimal_valid.dof"), "ut
 const minimalParsable = readFileSync(resolve(exampleDofs, "minimal_parsable.dof"), "utf8");
 const maximal = readFileSync(resolve(exampleDofs, "maximal.dof"), "utf8");
 const aptmak = readFileSync(resolve(exampleDofs, "aptmak.dof"), "utf8");
+const opal = readFileSync(resolve(exampleDofs, "opal.dof"), "utf8");
 
 // ---------------------------------------------------------------------------
 console.log("Dof – construction & errors");
@@ -466,6 +467,51 @@ test("MagicKey add_rule() and remove_rule()", () => {
   assert(removed === "y", `expected remove_rule to return 'y', got ${removed}`);
   assert(key.len() === 2);
   assert(key.rule("x") === undefined);
+});
+
+// ---------------------------------------------------------------------------
+console.log("\nDof – adaptive (maximal & opal)");
+
+test("adaptive().leading() lists all leading texts", () => {
+  const leading = new Dof(maximal).adaptive().leading();
+  assert(leading.join() === "abc,u", `expected 'abc,u', got ${leading}`);
+});
+
+test("adaptive().rules() returns a Map of swaps", () => {
+  const rules = new Dof(maximal).adaptive().rules();
+  assert(rules instanceof Map, "adaptive().rules() should return a Map");
+  const swaps = rules.get("abc").map((swap) => swap.map((key) => key.value).join(" "));
+  assert(swaps.join("|") === "x y z|, .", `unexpected swaps: ${swaps}`);
+});
+
+test("adaptive().output() swaps and rotates keys", () => {
+  const output = (dof, history, key) => new Dof(dof).adaptive().output(history, key).char_output();
+  assert(output(opal, "gu", "o") === "e");
+  assert(output(opal, "qu", "e") === "o");
+  assert(output(opal, "g", "e") === "e");
+  assert(output(maximal, "abc", "z") === "x");
+});
+
+test("adaptive().len() and is_empty()", () => {
+  assert(new Dof(opal).adaptive().len() === 4);
+  assert(!new Dof(opal).adaptive().is_empty());
+  assert(new Dof(minimalValid).adaptive().is_empty());
+});
+
+test("adaptive swaps survive serialize()", () => {
+  const json = JSON.parse(new Dof(opal).serialize());
+  assert(JSON.stringify(json.adaptive.u) === '["e o"]');
+  assert(!("adaptive" in JSON.parse(new Dof(minimalValid).serialize())));
+});
+
+test("invalid adaptive swaps throw", () => {
+  let message;
+  try {
+    new Dof(opal.replace('"e o"', '"e"'));
+  } catch (e) {
+    message = e.message;
+  }
+  assert(message?.includes("at least two keys"), `unexpected error: ${message}`);
 });
 
 // ---------------------------------------------------------------------------

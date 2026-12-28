@@ -78,4 +78,10 @@ It has a set amount of (sometimes `optional*`) fields:
 
 * `magic{}`: Allows you to specify magic key(s) for the layout. Every magic key has a label, which has a map inside. You can then specify rules as being `"leading": "output after magic press"`.
 
+* `adaptive{}*`: Allows you to specify adaptive swaps, where keys temporarily trade places after certain output. Rules look like `"leading": ["swap", "another swap"]`, where each swap consists of keys delimited by whitespace, written the same way as in `layers`. Say you specified `"u": ["e o"]`, this means that after a `u`, the `e` key outputs `o` and the `o` key outputs `e`, so you type `guest` by pressing `guost`.
+    * The leading text is compared to the text that was just output rather than to the keys that were pressed, so output from a magic key or another swap counts too. It's case-sensitive and can be longer than one character. If multiple rules match, only the one with the longest leading text applies.
+    * Two keys trade places, three or more rotate: with `"a b c"`, pressing `a` outputs `b`, `b` outputs `c` and `c` outputs `a`.
+    * A swap lasts for one key press and only applies to the `main` layer, so nothing swaps while shift is held.
+    * Every key in a swap must output a single character and be on the `main` layer exactly once. A key can only be used once per leading text.
+
 For all of these, it might be worth it to check out the [example dofs](https://github.com/O-X-E-Y/libdof/tree/main/example_dofs).
