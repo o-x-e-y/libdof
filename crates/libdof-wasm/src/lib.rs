@@ -20,6 +20,21 @@ use magic::*;
 #[wasm_bindgen]
 pub struct Dof(libdof::Dof);
 
+impl Dof {
+    /// Borrows the underlying `libdof::Dof`. Available to Rust callers (e.g. crates
+    /// composing this wasm binding with their own `#[wasm_bindgen]` API) but not
+    /// exported to JS.
+    pub fn inner(&self) -> &libdof::Dof {
+        &self.0
+    }
+
+    /// Wraps an owned `libdof::Dof`. Convenience for Rust callers building a `Dof`
+    /// from an existing value rather than parsing JSON.
+    pub fn from_inner(dof: libdof::Dof) -> Self {
+        Self(dof)
+    }
+}
+
 #[wasm_bindgen]
 impl Dof {
     /// Parses a fully validated DOF JSON string into a `Dof` object.
@@ -170,8 +185,7 @@ impl Dof {
 
     /// Returns all keys at position `(row, col)` across all layers as a `Key[]`.
     pub fn tower(&self, row: usize, col: usize) -> Vec<Key> {
-        self
-            .0
+        self.0
             .tower((row, col))
             .iter()
             .cloned()
