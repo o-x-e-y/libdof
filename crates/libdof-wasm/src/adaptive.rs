@@ -34,7 +34,7 @@ impl Adaptive {
     }
 
     /// Returns what a key on the main layer (e.g. `"a"`) outputs, given the text that was output
-    /// before it.
+    /// before it. The case of that text is ignored.
     pub fn output(&self, history: &str, key: &str) -> Key {
         self.0.output(history, &key.into()).clone().into()
     }

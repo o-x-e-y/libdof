@@ -76,10 +76,11 @@ It has a set amount of (sometimes `optional*`) fields:
 
 * `combos{}`: Allows you to specify combos on a layer by layer basis. This works the same as with `layers`, except you now specify an array of combos. Say you specified `"k k-2": "rpt"` for the `main` layer, this means that if you pressed the first (starting top-left) and second `k` together, they output the repeat key. Index `0` and `1` are equivalent here, and do not have to be specified.
 
-* `magic{}`: Allows you to specify magic key(s) for the layout. Every magic key has a label, which has a map inside. You can then specify rules as being `"leading": "output after magic press"`.
+* `magic{}`: Allows you to specify magic key(s) for the layout. Every magic key has a label, which has a map inside. You can then specify rules as being `"leading": "output after magic press"`. The case of the leading text should be ignored, so a rule for `a` also applies after `A`.
 
 * `adaptive{}*`: Allows you to specify adaptive swaps, where keys temporarily trade places after certain output. Rules look like `"leading": ["swap", "another swap"]`, where each swap consists of keys delimited by whitespace, written the same way as in `layers`. Say you specified `"u": ["e o"]`, this means that after a `u`, the `e` key outputs `o` and the `o` key outputs `e`, so you type `guest` by pressing `guost`.
-    * The leading text is compared to the text that was just output rather than to the keys that were pressed, so output from a magic key or another swap counts too. It's case-sensitive and can be longer than one character. If multiple rules match, only the one with the longest leading text applies.
+    * The leading text is compared to the text that was just output rather than to the keys that were pressed, so output from a magic key or another swap counts too. It can be longer than one character. If multiple rules match, only the one with the longest leading text applies.
+    * The leading text must be lowercase and also matches capitals, so a rule for `j` applies after `J` too. Characters without a lowercase form only match themselves: a rule for `'` doesn't apply after `"`.
     * Two keys trade places, three or more rotate: with `"a b c"`, pressing `a` outputs `b`, `b` outputs `c` and `c` outputs `a`.
     * A swap lasts for one key press and only applies to the `main` layer, so nothing swaps while shift is held.
     * Every key in a swap must output a single character and be on the `main` layer exactly once. A key can only be used once per leading text.

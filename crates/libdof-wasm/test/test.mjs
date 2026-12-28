@@ -489,6 +489,7 @@ test("adaptive().output() swaps and rotates keys", () => {
   assert(output(opal, "gu", "o") === "e");
   assert(output(opal, "qu", "e") === "o");
   assert(output(opal, "g", "e") === "e");
+  assert(output(opal, "U", "e") === "o");
   assert(output(maximal, "abc", "z") === "x");
 });
 

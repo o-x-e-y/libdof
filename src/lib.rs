@@ -427,6 +427,8 @@ enum DofErrorInner {
 
     #[error("Found adaptive swaps without any leading text")]
     EmptyAdaptiveLeading,
+    #[error("Leading text '{0}' of the adaptive swaps must be lowercase")]
+    AdaptiveLeadingNotLowercase(String),
     #[error("Adaptive swap '{1}' after '{0}' needs at least two keys")]
     AdaptiveSwapTooShort(String, String),
     #[error("Key '{1}' in the adaptive swaps after '{0}' doesn't output a single character")]

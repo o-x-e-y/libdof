@@ -37,9 +37,12 @@ impl Adaptive {
         self.rules.is_empty()
     }
 
-    /// Get what a key on the main layer outputs, given the text that was output before it. If
-    /// multiple rules match, only the one with the longest leading text applies.
+    /// Get what a key on the main layer outputs, given the text that was output before it. The case
+    /// of that text is ignored. If multiple rules match, only the one with the longest leading text
+    /// applies.
     pub fn output<'a>(&'a self, history: &str, key: &'a Key) -> &'a Key {
+        let history = lowercase(history);
+
         self.rules
             .iter()
             .filter(|(leading, _)| history.ends_with(leading.as_str()))
@@ -54,13 +57,17 @@ impl Adaptive {
     }
 
     /// Add a rule, replacing any existing rule with the same leading text. The first argument is
-    /// the text leading up to the key press. The second is a list of swaps, where each key outputs
-    /// the one after it and the last key outputs the first.
+    /// the text leading up to the key press, in lowercase. The second is a list of swaps, where each
+    /// key outputs the one after it and the last key outputs the first.
     ///
     /// Whether the keys are on the main layer is checked when converting to a [`Dof`](crate::Dof).
     pub fn add_rule(&mut self, leading: &str, swaps: Vec<Vec<Key>>) -> Result<()> {
         if leading.is_empty() {
             return Err(DErr::EmptyAdaptiveLeading.into());
+        }
+
+        if leading != lowercase(leading) {
+            return Err(DErr::AdaptiveLeadingNotLowercase(leading.into()).into());
         }
 
         if let Some(swap) = swaps.iter().find(|swap| swap.len() < 2) {
@@ -83,6 +90,11 @@ impl Adaptive {
 
         Ok(())
     }
+}
+
+// `str::to_lowercase` turns a final Σ into ς, which wouldn't match a rule for σ
+fn lowercase(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
 }
 
 #[serde_as]
@@ -157,9 +169,22 @@ mod tests {
         assert_eq!(adaptive.output("gu", &Char('o')), &Char('e'));
         assert_eq!(adaptive.output("qu", &Char('e')), &Char('o'));
         assert_eq!(adaptive.output("u", &Char('a')), &Char('a'));
-        assert_eq!(adaptive.output("U", &Char('e')), &Char('e'));
         assert_eq!(adaptive.output("ue", &Char('e')), &Char('e'));
         assert_eq!(adaptive.output("", &Char('e')), &Char('e'));
+    }
+
+    #[test]
+    fn leading_ignores_case() {
+        let mut adaptive = Adaptive::default();
+        for leading in ["j", "qu", "é", "σ", "'", "🦀"] {
+            adaptive.add_rule(leading, vec![keys("e o")]).unwrap();
+        }
+
+        for history in ["J", "Qu", "QU", "É", "ΑΣ", "'", "🦀"] {
+            assert_eq!(adaptive.output(history, &Char('e')), &Char('o'));
+        }
+        assert_eq!(adaptive.output("\"", &Char('e')), &Char('e'));
+        assert_eq!(adaptive.output("J", &Char('E')), &Char('E'));
     }
 
     #[test]
@@ -188,6 +213,10 @@ mod tests {
         assert_eq!(
             add_rule("", &["e o"]),
             Err(DErr::EmptyAdaptiveLeading.into())
+        );
+        assert_eq!(
+            add_rule("qU", &["e o"]),
+            Err(DErr::AdaptiveLeadingNotLowercase("qU".into()).into())
         );
         assert_eq!(
             add_rule("u", &["e o", "a"]),
