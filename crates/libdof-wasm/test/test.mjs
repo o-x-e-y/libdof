@@ -516,6 +516,70 @@ test("invalid adaptive swaps throw", () => {
 });
 
 // ---------------------------------------------------------------------------
+console.log("\nDof – dead (maximal)");
+
+test("dead().labels(), len() and is_empty()", () => {
+  const dead = new Dof(maximal).dead();
+  assert(dead.labels().join() === "acc,grave", `unexpected labels: ${dead.labels()}`);
+  assert(dead.len() === 2);
+  assert(!dead.is_empty());
+  assert(new Dof(minimalValid).dead().is_empty());
+});
+
+test("dead().key() returns a DeadKey or undefined", () => {
+  const dead = new Dof(maximal).dead();
+  assert(dead.key("acc").label() === "acc");
+  assert(dead.key("acc").len() === 5);
+  assert(!dead.key("acc").is_empty());
+  assert(dead.key("mgc") === undefined);
+});
+
+test("DeadKey rules() returns a Map", () => {
+  const rules = new Dof(maximal).dead().key("acc").rules();
+  assert(rules instanceof Map, "rules() should return a Map");
+  assert(rules.get("e").value === "è");
+  assert(rules.get("spc").value === "`");
+  assert(rules.get("n").kind === "Magic");
+});
+
+test("DeadKey output() handles capitals, words and other dead keys", () => {
+  const dead = new Dof(maximal).dead();
+  assert(dead.key("acc").output("e").char_output() === "è");
+  assert(dead.key("acc").output("E").char_output() === "È");
+  assert(dead.key("acc").output(" ").char_output() === "`");
+  assert(dead.key("acc").output("n").magic_label() === "grave");
+  assert(dead.key("acc").output("x") === undefined);
+  assert(dead.key("grave").output("w").word_output() === "word");
+});
+
+test("dead_sequences() lists the ways to type a character", () => {
+  const sequences = (c) =>
+    new Dof(maximal)
+      .dead_sequences(c)
+      .map(({ label, keys }) => [label, ...keys.map((key) => key.value)].join(" "))
+      .join();
+  assert(sequences("è") === "acc e", `unexpected sequences: ${sequences("è")}`);
+  assert(sequences("Ê") === "acc n E", `unexpected sequences: ${sequences("Ê")}`);
+  assert(sequences("x") === "");
+});
+
+test("dead keys survive serialize()", () => {
+  const { dead } = JSON.parse(new Dof(maximal).serialize());
+  assert(JSON.stringify(dead.grave) === '{"e":"ê","w":"word"}');
+  assert(!("dead" in JSON.parse(new Dof(minimalValid).serialize())));
+});
+
+test("invalid dead keys throw", () => {
+  let message;
+  try {
+    new Dof(maximal.replace('"&grave"', '"&acc"'));
+  } catch (e) {
+    message = e.message;
+  }
+  assert(message?.includes("leads back to itself"), `unexpected error: ${message}`);
+});
+
+// ---------------------------------------------------------------------------
 console.log("\nDof – combos (maximal)");
 
 test("combos() returns a Map with layer keys", () => {

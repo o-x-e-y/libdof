@@ -1,0 +1,78 @@
+{
+    "name": "US International",
+    "description": "Qwerty with dead keys for accents, without the AltGr layer.",
+    "board": [
+        "k    k k k k k   k k k k k k k 2k",
+        "1.5k  k k k k k   k k k k k k k 1.5k",
+        "1.75k  k k k k k   k k k k k k 2.25k",
+        "2.25k k k k k k   k k k k k 2.75k",
+        "1.25k 1.25k 1.25k 6.25k 1.25k 1.25k 1.25k 1.25k"
+    ],
+    "anchor": [0, 0],
+    "layers": {
+        "main": [
+            "&grave 1 2 3 4 5  6 7 8 9 0 - = bsp",
+            "tab    q w e r t  y u i o p [ ] \\",
+            "caps   a s d f g  h j k l ; &acute ret",
+            "sft    z x c v b  n m , . / sft",
+            "ctrl meta alt     spc     alt meta menu ctrl"
+        ],
+        "shift": [
+            "&tilde ! @ # $ %  &circumflex & \\* ( ) _ + bsp",
+            "tab    Q W E R T  Y U I O P { } |",
+            "caps   A S D F G  H J K L : &diaeresis ret",
+            "sft    Z X C V B  N M < > ? sft",
+            "ctrl meta alt     spc     alt meta menu ctrl"
+        ]
+    },
+    "dead": {
+        "grave": {
+            "a": "à",
+            "e": "è",
+            "i": "ì",
+            "o": "ò",
+            "u": "ù",
+            "spc": "`"
+        },
+        "acute": {
+            "a": "á",
+            "c": "ç",
+            "e": "é",
+            "i": "í",
+            "o": "ó",
+            "u": "ú",
+            "y": "ý",
+            "spc": "'"
+        },
+        "circumflex": {
+            "a": "â",
+            "e": "ê",
+            "i": "î",
+            "o": "ô",
+            "u": "û",
+            "spc": "^"
+        },
+        "tilde": {
+            "a": "ã",
+            "n": "ñ",
+            "o": "õ",
+            "spc": "\\~"
+        },
+        "diaeresis": {
+            "a": "ä",
+            "e": "ë",
+            "i": "ï",
+            "o": "ö",
+            "u": "ü",
+            "y": "ÿ",
+            "spc": "\""
+        }
+    },
+    "fingering": [
+        "LP LP LR LM LI LI  RI RI RM RR RP RP RP RP",
+        "LP LP LR LM LI LI  RI RI RM RR RP RP RP RP",
+        "LP LP LR LM LI LI  RI RI RM RR RP RP RP",
+        "LP LP LR LM LI LI  RI RI RM RR RP RP",
+        "LP LP LT LT RT RT RP RP"
+    ]
+}

@@ -50,7 +50,7 @@ main.set_key(0, 4, "a"); // mutates, throws on invalid pos
 
 ```js
 // Key has a `kind` field ("Char" | "Word" | "Special" | "Layer" | "Magic" | "Empty" | "Transparent")
-// and convenience methods:
+// and convenience methods. Both magic keys and dead keys have the kind "Magic":
 key.is_char()        // boolean
 key.is_word()        // boolean
 key.is_empty()       // boolean
@@ -149,6 +149,27 @@ adaptive.rules();            // Map<string, Key[][]> — leading text to swaps
 adaptive.output("gu", "o");  // Key — what a key outputs after the given text
 adaptive.len();              // number
 adaptive.is_empty();         // boolean
+```
+
+### Dead keys
+
+```js
+const dead = dof.dead(); // Dead
+
+dead.labels();           // string[]
+dead.len();              // number
+dead.is_empty();         // boolean
+
+const acc = dead.key("acc"); // DeadKey | undefined
+acc.label();             // string
+acc.rules();             // Map<string, Key> — what the next key outputs, by its normal output
+acc.output("e");         // Key | undefined — a key of kind "Magic" is the next dead key
+acc.len();               // number
+acc.is_empty();          // boolean
+
+// Array<{ label: string, keys: Key[] }> — every way to type a character with a dead key on the
+// layout: the label of the dead key and the keys pressed after it
+dof.dead_sequences("è");
 ```
 
 ### Combos

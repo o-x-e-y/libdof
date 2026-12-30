@@ -23,7 +23,7 @@ It has a set amount of (sometimes `optional*`) fields:
         * `~` and `*` characters if it contains `\\~` and `\\*` respectively,
         * A special key like shift or space when provided with specific identifiers which can be found at the bottom of the document,
         * A layer key if it leads with an `@`, for example `@altgr`,
-        * A magic key if it leads with an `&`, for example `&mgc`,
+        * A magic key or dead key if it leads with an `&`, for example `&mgc`. The label can be specified in either `magic` or `dead`,
         * A word key with its first character removed if it leads with `#`, `\\#` or`\\@`, for example `\\@altgr` would output `@altgr` rather than become an altgr layer key,
         * A word key, which outputs multiple characters at the same time, otherwise.
 
@@ -84,5 +84,13 @@ It has a set amount of (sometimes `optional*`) fields:
     * Two keys trade places, three or more rotate: with `"a b c"`, pressing `a` outputs `b`, `b` outputs `c` and `c` outputs `a`.
     * A swap lasts for one key press and only applies to the `main` layer, so nothing swaps while shift is held.
     * Every key in a swap must output a single character and be on the `main` layer exactly once. A key can only be used once per leading text.
+
+* `dead{}*`: Allows you to specify dead keys, which output nothing themselves but change what the next key outputs. Like a magic key, every dead key has a label, which has a map inside. Rules look like `"trigger": "output"`, written the same way as keys in `layers`. Say you specified `"acc": { "e": "è", "n": "&grave" }` and `"grave": { "e": "ê" }`, this means that `&acc` followed by `e` outputs `è`.
+    * The trigger is what the next key outputs on the `main` layer. It's either a lowercase character, which has to be on there at least once, or space, which doesn't have to be.
+    * The output is a character, a word, or `&label` for another dead key. In the example, pressing `&acc` and then `n` outputs nothing and makes `grave` the active dead key, so `&acc`, `n`, `e` outputs `ê`. `&grave` doesn't have to be on the layout itself. Dead keys can't lead back to themselves.
+    * If the next key is a letter and shift is held, the output is uppercased if that gives a single character, so `&acc` followed by `E` outputs `È`. Otherwise it stays the same.
+    * Magic rules and adaptive swaps don't apply to the key press after a dead key.
+    * What happens when the next key doesn't have a rule is not specified.
+    * A label can't be used for both a magic key and a dead key.
 
 For all of these, it might be worth it to check out the [example dofs](https://github.com/O-X-E-Y/libdof/tree/main/example_dofs).

@@ -16,7 +16,7 @@
             "tb q w e r t  y u i o p [ ] \\",
             "cps a s d f g  h j k l ; ' ret",
             "shft z x c v b  n m , . / shft",
-            "~ ~ &mgc    spc   @altgr ~ ~ ß"
+            "~ &acc &mgc  spc   @altgr ~ ~ ß"
         ],
         "shift": [
             "\\~ ! @ # $ %  ^ & \\* ( ) _ + bsp",
@@ -54,6 +54,19 @@
     "adaptive": {
         "u": ["e o"],
         "abc": ["x y z", ", ."]
+    },
+    "dead": {
+        "acc": {
+            "e": "è",
+            "a": "à",
+            "r": "é",
+            "n": "&grave",
+            "spc": "`"
+        },
+        "grave": {
+            "e": "ê",
+            "w": "word"
+        }
     },
     "board": [
         "k    k k k k k   k k k k k k k 2k",

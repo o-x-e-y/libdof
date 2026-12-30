@@ -53,7 +53,7 @@ impl Key {
     }
 
     /// Check if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic) which holds the
-    /// name of a particular magic key on the layout
+    /// name of a particular magic key or dead key on the layout
     pub fn is_magic(&self) -> bool {
         libdof::Key::from(self.clone()).is_magic()
     }
@@ -77,7 +77,8 @@ impl Key {
             .map(ToString::to_string)
     }
 
-    /// Get the magic key label if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic).
+    /// Get the label if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic). It can be
+    /// of a magic key or a dead key.
     pub fn magic_label(&self) -> Option<String> {
         libdof::Key::from(self.clone())
             .magic_label()
@@ -243,8 +244,8 @@ impl DescriptiveKey {
         self.output.layer_label()
     }
 
-    /// Get the magic key label if the key is of type
-    /// [`Key::Magic`](crate::dofinitions::Key::Magic).
+    /// Get the label if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic). It can be
+    /// of a magic key or a dead key.
     pub fn magic_label(&self) -> Option<String> {
         self.output.magic_label()
     }

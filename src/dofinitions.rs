@@ -226,9 +226,9 @@ pub enum Key {
         /// Layer key's label.
         label: String,
     },
-    /// Specifies a magic key.
+    /// Specifies a magic key or a dead key.
     Magic {
-        /// Magic key's label.
+        /// Label of a magic key or a dead key.
         label: String,
     },
 }
@@ -306,7 +306,7 @@ impl Key {
     }
 
     /// Check if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic) which holds the
-    /// name of a particular magic key on the layout
+    /// name of a particular magic key or dead key on the layout
     pub const fn is_magic(&self) -> bool {
         matches!(self, Key::Magic { label: _ })
     }
@@ -335,7 +335,8 @@ impl Key {
         }
     }
 
-    /// Get the magic key label if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic).
+    /// Get the label if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic). It can be
+    /// of a magic key or a dead key.
     pub fn magic_label(&self) -> Option<&str> {
         match &self {
             Key::Magic { label } => Some(label),
