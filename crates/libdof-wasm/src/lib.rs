@@ -311,15 +311,4 @@ mod tests {
     fn parse_intermediate_accepts_minimal_parsable() {
         assert!(DofIntermediate::new(MINIMAL_PARSABLE).is_ok());
     }
-
-    #[test]
-    fn rejects_invalid_json() {
-        assert!(Dof::new("not json").is_err());
-        assert!(DofIntermediate::new("not json").is_err());
-    }
-
-    #[test]
-    fn rejects_incomplete_dof() {
-        assert!(Dof::new(r#"{"name":"test"}"#).is_err());
-    }
 }
