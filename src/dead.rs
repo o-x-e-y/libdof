@@ -208,17 +208,6 @@ fn uppercase(key: &Key) -> Key {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ParseDead(BTreeMap<String, BTreeMap<String, String>>);
 
-// `Key` writes the word `tab` the same way as the tab key
-fn unambiguous(key: Key) -> String {
-    let s = key.to_string();
-
-    if Key::from(&s) == key {
-        s
-    } else {
-        format!("#{s}")
-    }
-}
-
 impl From<Dead> for ParseDead {
     fn from(dead: Dead) -> Self {
         let keys = dead
@@ -228,7 +217,7 @@ impl From<Dead> for ParseDead {
                 let rules = key
                     .rules
                     .into_iter()
-                    .map(|(trigger, output)| (trigger.to_string(), unambiguous(output)))
+                    .map(|(trigger, output)| (trigger.to_string(), output.to_string()))
                     .collect();
                 (label, rules)
             })

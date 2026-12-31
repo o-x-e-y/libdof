@@ -32,6 +32,7 @@ const minimalParsable = readFileSync(resolve(exampleDofs, "minimal_parsable.dof"
 const maximal = readFileSync(resolve(exampleDofs, "maximal.dof"), "utf8");
 const aptmak = readFileSync(resolve(exampleDofs, "aptmak.dof"), "utf8");
 const opal = readFileSync(resolve(exampleDofs, "opal.dof"), "utf8");
+const homeRowMods = readFileSync(resolve(exampleDofs, "home_row_mods.dof"), "utf8");
 
 // ---------------------------------------------------------------------------
 console.log("Dof – construction & errors");
@@ -861,6 +862,31 @@ test("accepts minimal_parsable which Dof rejects", () => {
     threw = true;
   }
   assert(threw, "Dof should reject minimal_parsable");
+});
+
+// ---------------------------------------------------------------------------
+console.log("\nDof – hold and one-shot keys (home_row_mods)");
+
+test("hold() returns a Key or undefined", () => {
+  const dof = new Dof(homeRowMods);
+  assert(dof.hold("main", 1, 3) instanceof Key);
+  assert(dof.hold("main", 1, 4) === undefined);
+  assert(dof.hold("main", 3, 2).layer_label() === "num");
+  assert(dof.hold("num", 3, 2).layer_label() === "num");
+  assert(dof.hold("num", 0, 0) === undefined);
+});
+
+test("one-shot keys", () => {
+  assert(new Dof(homeRowMods).main_layer().get_key(3, 3).is_one_shot());
+  assert(new Key("!@num").is_one_shot());
+  assert(new Key("!=").word_output() === "!=");
+  assert(new Key("#!sft").word_output() === "!sft");
+});
+
+test("hold survives serialize()", () => {
+  const { hold } = JSON.parse(new Dof(homeRowMods).serialize());
+  assert(hold.main[1] === "mt alt ctl sft ~ ~ sft ctl alt mt", `got ${hold.main[1]}`);
+  assert(!("hold" in JSON.parse(new Dof(minimalValid).serialize())));
 });
 
 // ---------------------------------------------------------------------------

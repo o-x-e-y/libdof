@@ -174,6 +174,12 @@ impl Dof {
         serde_wasm_bindgen::to_value(&sequences).unwrap()
     }
 
+    /// Returns what the key at `(row, col)` does while it's held as a `Key`, or `undefined` if that's
+    /// the same as when it's tapped.
+    pub fn hold(&self, layer: &str, row: usize, col: usize) -> Option<Key> {
+        self.0.hold(layer, (row, col)).cloned().map(Key::from)
+    }
+
     /// Returns the combos as a `Record<string, ComboEntry[]>`.
     pub fn combos(&self) -> JsValue {
         let combos = self.0.combos();
