@@ -114,9 +114,9 @@ impl FromStr for PhysicalKey {
 
         let vals = trimmed
             .split_whitespace()
-            .map(|s| s.parse::<f64>())
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|_| DE::KeyParseError(trimmed.into()))?;
+            .map(|s| s.parse::<f64>().ok().filter(|n| n.is_finite()))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| DE::KeyParseError(trimmed.into()))?;
 
         match vals.as_slice() {
             &[x, y] => Ok(Self::xy(x, y)),
@@ -172,19 +172,15 @@ impl FromStr for RelativeKey {
     type Err = DofError;
 
     fn from_str(s: &str) -> Result<Self> {
-        match s.strip_suffix('k') {
-            Some(s) if !s.is_empty() => Ok(Self {
-                width: s.parse::<f64>()?,
-                has_key: true,
-            }),
-            Some(_) => Ok(Self {
-                width: 1.0,
-                has_key: true,
-            }),
-            None => Ok(Self {
-                width: s.parse::<f64>()?,
-                has_key: false,
-            }),
+        let (width, has_key) = match s.strip_suffix('k') {
+            Some("") => (1.0, true),
+            Some(width) => (width.parse::<f64>()?, true),
+            None => (s.parse::<f64>()?, false),
+        };
+
+        match width.is_finite() {
+            true => Ok(Self { width, has_key }),
+            false => Err(DE::KeyParseError(s.into()).into()),
         }
     }
 }
@@ -610,6 +606,22 @@ mod tests {
         ] {
             let board = serde_json::from_str::<ParseKeyboard>(json).unwrap();
             assert_eq!(serde_json::to_string(&board).unwrap(), json);
+        }
+    }
+
+    #[test]
+    fn numbers_have_to_be_finite() {
+        for key in ["nan 0", "0 inf", "0 0 1e999", "0 0 1 -infinity"] {
+            assert_eq!(
+                key.parse::<PhysicalKey>(),
+                Err(DE::KeyParseError(key.into()).into())
+            );
+        }
+        for key in ["nank", "infk", "1e999"] {
+            assert_eq!(
+                key.parse::<RelativeKey>(),
+                Err(DE::KeyParseError(key.into()).into())
+            );
         }
     }
 
