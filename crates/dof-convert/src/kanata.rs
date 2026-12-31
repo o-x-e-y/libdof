@@ -1,7 +1,7 @@
 //! Kanata has a parser but nothing to write a config with, so this writes the text itself. What the
 //! keys are called and whether the result is valid is up to kanata's own parser.
 
-use std::fmt::Write;
+use std::{collections::BTreeSet, fmt::Write};
 
 use kanata_parser::{cfg, keys::str_to_oscode};
 use libdof::{
@@ -396,21 +396,34 @@ impl Exporter<'_> {
         let dof = self.dof;
         let mut chords = String::new();
 
-        for (layer, combos) in &dof.combos().0 {
+        // The same keys can only be used once, also on different layers
+        let mut seen = Vec::new();
+        let mut combos = dof.combos().0.iter().collect::<Vec<_>>();
+        combos.sort_by_key(|(layer, _)| *layer != "main");
+
+        for (layer, combos) in combos {
             for (positions, output) in combos {
                 let keys = positions.iter().map(|pos| board.name(pos));
+                let keys = keys.collect::<Option<BTreeSet<_>>>();
+                let is_possible = |keys: &BTreeSet<_>| {
+                    layer != "shift"
+                        && !output.is_transparent()
+                        && keys.len() > 1
+                        && !seen.contains(keys)
+                };
 
-                match keys.collect::<Option<Vec<_>>>() {
-                    Some(keys) if layer != "shift" => {
+                match keys.filter(is_possible) {
+                    Some(keys) => {
                         let action = self.action(layer, output);
                         let others = layers.iter().filter(|other| **other != layer);
                         let others = others.map(|other| name_of(other)).collect::<Vec<_>>();
                         let _ = writeln!(
                             chords,
                             "  ({}) {action} {COMBO_TIMEOUT_MS} all-released ({})",
-                            keys.join(" "),
+                            keys.iter().copied().collect::<Vec<_>>().join(" "),
                             others.join(" ")
                         );
+                        seen.push(keys);
                     }
                     _ => {
                         let combo = format!("the combo for {output} on the {layer} layer");

@@ -382,6 +382,34 @@ fn layers_and_combos() {
 }
 
 #[test]
+fn says_which_combos_are_lost() {
+    let config = kanata(
+        r#"{
+            "name": "Combos",
+            "board": "ansi",
+            "layers": { "abc": ["1 2 3"], "main": ["a b c"] },
+            "combos": {
+                "abc": { "1 2": "4", "2 3": "5" },
+                "main": { "a b": "x", "b a": "y", "a": "z", "a a": "z", "a c": "*" }
+            },
+            "fingering": ["0 1 2"]
+        }"#,
+    );
+    assert_eq!(
+        config.lost,
+        [
+            "the combo for z on the main layer",
+            "the combo for z on the main layer",
+            "the combo for * on the main layer",
+            "the combo for y on the main layer",
+            "the combo for 4 on the abc layer",
+        ]
+    );
+    let chord = ["q", "w"].map(|key| (key, KeyValue::Press));
+    assert_eq!(simulate(&config.text, &chord), "x");
+}
+
+#[test]
 fn keys_the_layout_does_not_mention_stay() {
     let config = kanata(
         r#"{
