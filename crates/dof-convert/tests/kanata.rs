@@ -1,7 +1,10 @@
 //! Types on exported layouts with kanata itself, and compares the output with what libdof says each
 //! key types.
 
-use dof_convert::{Export, Format, export};
+mod common;
+
+use common::{Random, press};
+use dof_convert::{Export, Format, Options, export};
 use kanata_state_machine::{
     Kanata,
     oskbd::{KeyEvent, KeyValue},
@@ -70,7 +73,7 @@ fn dof(json: &str) -> Dof {
 }
 
 fn kanata(json: &str) -> Export {
-    export(&dof(json), Format::Kanata).unwrap()
+    export(&dof(json), Format::Kanata, &Options::default()).unwrap()
 }
 
 /// Presses keys, and returns what a system set to US qwerty would type.
@@ -139,53 +142,6 @@ fn hold(key: &str) -> Vec<(&str, KeyValue)> {
 fn type_keys(config: &str, keys: &str) -> String {
     let events = keys.split_whitespace().flat_map(tap).collect::<Vec<_>>();
     simulate(config, &events)
-}
-
-/// What a key types after this text, and whether it only repeats the last character.
-fn press(dof: &Dof, history: &str, key: &Key, shift: bool) -> (Option<char>, bool) {
-    let shifted = |key: &Key| {
-        let main = dof.main_layer().keys();
-        main.zip(dof.shift_layer().keys())
-            .find(|(main, _)| *main == key)
-            .map_or_else(|| key.shifted(), |(_, shifted)| shifted.clone())
-            .char_output()
-    };
-
-    match key {
-        Key::Magic { label } => {
-            // The case is ignored, but only letters have one
-            let lower = history.to_lowercase();
-            let rules = dof.magic().key(label).unwrap().rules().iter();
-            let rule = rules
-                .filter(|(lead, _)| lower.ends_with(*lead))
-                .max_by_key(|(lead, _)| lead.len());
-            let Some((lead, output)) = rule else {
-                return (None, false);
-            };
-
-            let c = output.chars().next();
-            let c = if shift {
-                c.and_then(|c| shifted(&Key::Char(c)))
-            } else {
-                c
-            };
-            (c, lead == output)
-        }
-        Key::Special(_) => (Some(' '), false),
-        key if shift => (shifted(key), false),
-        key => (dof.adaptive().output(history, key).char_output(), false),
-    }
-}
-
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % n as u64) as usize
-    }
 }
 
 /// How to type capitals.

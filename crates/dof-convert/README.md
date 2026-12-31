@@ -6,9 +6,11 @@ Converts `.dof` keyboard layouts to other formats.
 |---|---|---|
 | `mana2` or `akl` | `.jsonc` | [mana2](https://codeberg.org/Zakkkk/mana2) and [akl.gg](https://akl.gg), which use the same format |
 | `kanata` | `.kbd` | [kanata](https://github.com/jtroo/kanata) |
+| `zmk` | `.keymap` | [ZMK](https://zmk.dev) with [zmk-adaptive-key](https://github.com/urob/zmk-adaptive-key) |
 
 ```sh
 cargo run -p dof-convert -- kanata example_dofs/opal.dof opal.kbd
+cargo run -p dof-convert -- zmk example_dofs/opal.dof corne.keymap --board 6column.dtsi
 ```
 
 Without an output file, the result is printed. No format supports everything that a `.dof` can have,
@@ -17,10 +19,10 @@ so what's missing from the result is listed on stderr.
 As a library:
 
 ```rust
-use dof_convert::{Format, export};
+use dof_convert::{Format, Options, export};
 
 let dof = serde_json::from_str(include_str!("../../example_dofs/opal.dof")).unwrap();
-let result = export(&dof, Format::Kanata).unwrap();
+let result = export(&dof, Format::Kanata, &Options::default()).unwrap();
 
 assert!(result.text.contains("(deflayer main"));
 assert!(result.lost.is_empty());
@@ -50,11 +52,42 @@ assert!(result.lost.is_empty());
 The key names come from `kanata-parser`, and every config is loaded with it before it's returned. That
 crate is licensed under LGPL-3.0, unlike the code here.
 
+## ZMK
+
+- The keymap is for a system that is set to US qwerty.
+- Magic keys, adaptive swaps and dead keys need the module zmk-adaptive-key. What to add to `west.yml`
+  is at the top of the file. Nothing has to change in the `.conf` file.
+- `--board` is a devicetree file with one `zmk,physical-layout`. ZMK has them in
+  [`app/dts/layouts`](https://github.com/zmkfirmware/zmk/tree/main/app/dts/layouts), and some in the
+  folder of the keyboard. Without it, the keys are in the order of the layout, so you have to put them in
+  the order of your keyboard yourself.
+- Keys go to the same row and finger on the keyboard, starting at the bottom row. The bottom row of an
+  angle mod is put back in order. Thumb keys start at the inside. A keyboard with staggered rows only works
+  for a layout with the same shape.
+- Rules only work after a single character, because only the last key is remembered. Shift is a key too, so
+  a magic key does nothing right after pressing shift, and a dead key is cancelled by it.
+- Characters that aren't on a US keyboard are left out.
+- Only time decides whether a key is held, like for kanata. All times are at the top of the file.
+- If a symbol on the shift layer doesn't need shift, keys that are pressed while it's down may not get shift
+  either.
+
 ## Tests
 
 The tests type on exported layouts with kanata itself, which needs libudev on Linux. To also load
 layouts with mana2's own code, which needs Go:
 
 ```sh
-cargo test -p dof-convert -- --ignored
+cargo test -p dof-convert --test mana2 -- --ignored
 ```
+
+And to type on layouts with ZMK itself, which takes about a minute:
+
+```sh
+ZMK_WORKSPACE=<folder> cargo test -p dof-convert --test zmk -- --ignored
+```
+
+This needs a west workspace of about 3 GB. Make a folder with a `config/west.yml` that has ZMK and
+zmk-adaptive-key, like in the [readme of that module](https://github.com/urob/zmk-adaptive-key#usage) but
+with `main` for both, and run `west init -l config` and `west update` in it. Then set `ZEPHYR_BASE` to its
+`zephyr` folder and `ZEPHYR_TOOLCHAIN_VARIANT` to `host`. The Zephyr SDK isn't needed, but gcc has to be
+able to make 32-bit programs.

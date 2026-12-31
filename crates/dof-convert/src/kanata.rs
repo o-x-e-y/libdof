@@ -97,7 +97,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
 }
 
 /// The key that types a character on a US keyboard, and whether that needs shift.
-fn us_key(c: char) -> Option<(char, bool)> {
+pub(crate) fn us_key(c: char) -> Option<(char, bool)> {
     if c == ' ' {
         return Some((c, false));
     }
@@ -206,7 +206,7 @@ fn find(keyboard: &PhysicalKeyboard, key: &PhysicalKey) -> Option<(usize, usize)
 }
 
 /// A row for every row of the keyboard, with the columns aligned.
-fn grid(rows: &[Vec<String>]) -> String {
+pub(crate) fn grid(rows: &[Vec<String>]) -> String {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let width = |column: usize| {
         let cells = rows.iter().filter_map(|row| row.get(column));

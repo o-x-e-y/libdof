@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use dof_convert::{Export, Format, export};
+use dof_convert::{Export, Format, Options, export};
 use serde_json::{Value, json};
 
 const EXAMPLES: [(&str, &str); 9] = [
@@ -50,7 +50,12 @@ const HOLDS: &str = r#"{
 }"#;
 
 fn mana2(dof: &str) -> Export {
-    export(&serde_json::from_str(dof).unwrap(), Format::Mana2).unwrap()
+    export(
+        &serde_json::from_str(dof).unwrap(),
+        Format::Mana2,
+        &Options::default(),
+    )
+    .unwrap()
 }
 
 fn json(text: &str) -> Value {
