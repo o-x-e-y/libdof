@@ -525,6 +525,38 @@ fn words_on_the_shift_layer() {
 }
 
 #[test]
+fn words_with_a_key_that_is_still_down() {
+    let config = kanata(
+        r#"{
+            "name": "Held",
+            "board": "ansi",
+            "layers": { "main": ["l ing n &mgc 1 é", "spc a i"] },
+            "magic": { "mgc": { "l": "ly", "n": "ion", "1": "11", "é": "éé", " ": "a b" } },
+            "combos": { "main": { "a i": "and" } },
+            "fingering": ["0 1 2 3 4 5", "0 1 2"]
+        }"#,
+    )
+    .text;
+
+    for (first, second, expected) in [
+        ("q", "r", "lly"),
+        ("e", "r", "nion"),
+        ("e", "w", "ning"),
+        ("t", "r", "111"),
+        ("y", "r", "ééé"),
+        ("a", "r", " a b"),
+    ] {
+        let press = [first, second].map(|key| (key, KeyValue::Press));
+        let release = [first, second].map(|key| (key, KeyValue::Release));
+        let events = [press, release, tap("q")].concat();
+        assert_eq!(simulate(&config, &events), format!("{expected}l"));
+    }
+    let chord = ["s", "d"].map(|key| (key, KeyValue::Press));
+    let release = ["s", "d"].map(|key| (key, KeyValue::Release));
+    assert_eq!(simulate(&config, &[chord, release].concat()), "and");
+}
+
+#[test]
 fn shift_works_for_words_and_accents() {
     let config = kanata(
         r#"{

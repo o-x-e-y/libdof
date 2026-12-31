@@ -507,11 +507,16 @@ impl Exporter<'_> {
         if text.is_empty() {
             return "XX".into();
         }
+
+        // Pressing a key does nothing if the one before the word typed the same and is still down
+        let used = text.chars().filter_map(us_key).map(|(key, _)| key);
+        let release = used.collect::<BTreeSet<_>>().into_iter();
+        let release = release.map(|key| format!("(release-key {}) ", key_name(key)));
+        let release = release.collect::<String>();
+
         let keys = text.chars().flat_map(|c| self.keys(c));
-        format!(
-            "(macro {})",
-            keys.map(in_macro).collect::<Vec<_>>().join(" ")
-        )
+        let keys = keys.map(in_macro).collect::<Vec<_>>().join(" ");
+        format!("(multi {release}(macro {keys}))")
     }
 
     /// Characters on the shift layer that are typed without shift.
