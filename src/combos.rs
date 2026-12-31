@@ -112,7 +112,7 @@ impl ParseCombos {
                                 DErr::InvalidKeyIndex(
                                     combo_to_str(&combo),
                                     ck.key.to_string(),
-                                    ck.nth,
+                                    ck.nth + 1,
                                 )
                                 .into()
                             })
@@ -259,6 +259,20 @@ mod tests {
         for s in ["a", "a-2", "-", "--2", "~-4", "-1", "-12-1", "x-2-1", "x-é"] {
             assert_eq!(s.parse::<ComboKey>().unwrap().to_string(), s);
         }
+    }
+
+    #[test]
+    fn missing_combo_key_has_the_index_of_the_combo() {
+        let parse = serde_json::from_str::<ParseCombos>(r#"{ "main": { "a e-3": "x" } }"#).unwrap();
+        let layers = BTreeMap::from([(
+            "main".to_owned(),
+            vec![vec![Char('a'), Char('e'), Char('e')]].into(),
+        )]);
+
+        assert_eq!(
+            parse.into_pos_layers(&layers),
+            Err(DErr::InvalidKeyIndex("a e-3".into(), "e".into(), 3).into())
+        );
     }
 
     #[test]
