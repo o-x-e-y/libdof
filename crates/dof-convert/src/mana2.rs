@@ -58,28 +58,52 @@ struct Board {
 #[derive(Serialize, Deserialize)]
 struct Combo {
     #[serde(default, deserialize_with = "or_default")]
-    inputs: Vec<String>,
+    inputs: Inputs,
+    #[serde(default, deserialize_with = "or_default")]
     output: String,
 }
 
 #[derive(Deserialize)]
 struct Layer {
+    #[serde(default, deserialize_with = "or_default")]
     name: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
 struct Magic {
-    #[serde(deserialize_with = "or_default", skip_serializing)]
-    magic_keys: Vec<String>,
-    #[serde(deserialize_with = "or_default")]
+    #[serde(default, deserialize_with = "or_default")]
     rules: Vec<Rule>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Rule {
-    inputs: String,
+    #[serde(default, deserialize_with = "or_default")]
+    inputs: Inputs,
+    #[serde(default, deserialize_with = "or_default")]
     output: String,
+}
+
+/// mana2 has a text for rules and a list for combos, but akl.gg and older files have both for both.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, expecting = "expected a string or a list of strings")]
+enum Inputs {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        Self::Many(Vec::new())
+    }
+}
+
+impl Inputs {
+    fn as_slice(&self) -> &[String] {
+        match self {
+            Self::One(input) => std::slice::from_ref(input),
+            Self::Many(inputs) => inputs,
+        }
+    }
 }
 
 /// Go reads `null` as an empty value, and mana2 writes it for empty lists.
@@ -92,7 +116,7 @@ fn or_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
 impl Rule {
     fn new(lead: &str, key: char, output: &str) -> Self {
         Self {
-            inputs: format!("{lead}{key}"),
+            inputs: Inputs::One(format!("{lead}{key}")),
             output: format!("{lead}{output}"),
         }
     }
@@ -303,7 +327,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
 
             match (inputs, output) {
                 (Some(inputs), Key::Char(c)) if layer == "main" => combos.push(Combo {
-                    inputs: vec![inputs],
+                    inputs: Inputs::Many(vec![inputs]),
                     output: c.to_string(),
                 }),
                 _ => lost.push(format!("the combo for {output} on the {layer} layer")),
@@ -332,10 +356,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
         board: board(&rows, &mut lost),
         combos,
         layers: Vec::new(),
-        magic: Magic {
-            magic_keys: Vec::new(),
-            rules,
-        },
+        magic: Magic { rules },
     };
 
     let json = serde_json::to_string_pretty(&file).expect("the keys are all strings");

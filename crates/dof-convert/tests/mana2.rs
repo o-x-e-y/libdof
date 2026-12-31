@@ -158,26 +158,6 @@ fn only_one_space_key_is_written() {
     assert_eq!(export.lost.len(), 1, "{:?}", export.lost);
 }
 
-#[test]
-fn shorter_swaps_that_are_still_in_the_file_are_reported() {
-    let export = mana2(
-        r#"{
-            "name": "Exceptions",
-            "board": "ansi",
-            "layers": { "main": ["a b c d e", "~ ~ spc"] },
-            "adaptive": { "a": ["b c"], "da": [], "ea": ["b d"] },
-            "fingering": ["0 1 2 3 3", "3 3 4"]
-        }"#,
-    );
-    assert_eq!(
-        export.lost,
-        [
-            "that da turns off the swaps after a for these keys: b c",
-            "that ea turns off the swaps after a for these keys: c"
-        ]
-    );
-}
-
 fn read(text: &str) -> Import {
     import(text, Format::Mana2).unwrap_or_else(|e| panic!("{e}\n{text}"))
 }
@@ -350,32 +330,219 @@ fn symbols_become_the_key_that_they_are() {
     assert_eq!(main_layer(&dof), ["a l n &mgc a", "&mgc2 &mgc3", "spc"]);
     assert_eq!(dof.magic().key("mgc2").unwrap().rule("n"), Some("n"));
     assert_eq!(dof.adaptive().output("a", &Key::Char('l')), &Key::Char('n'));
+    // Unlike the other ones, % is something that people type
+    assert_eq!(
+        lost,
+        ["characters that nothing types anymore, because the rules for their key replace them: %"]
+    );
+}
+
+/// What a key types after some text. The key is what's in that place in the first row of the file.
+fn press(dof: &Dof, row: &str, lead: &str, key: &str) -> String {
+    let col = row.split(' ').position(|other| other == key).unwrap();
+    let magic = |label| {
+        let magic = dof.magic().key(label).unwrap();
+        let mut ends = lead.char_indices().map(|(i, _)| &lead[i..]);
+        ends.find_map(|end| magic.rule(end)).unwrap_or_default()
+    };
+
+    match dof.main_layer().get_key(Pos::new(0, col)).unwrap() {
+        Key::Special(SpecialKey::Space) => " ".into(),
+        Key::Special(SpecialKey::Repeat) => lead.chars().last().unwrap().into(),
+        Key::Magic { label } => magic(label).into(),
+        key => dof
+            .adaptive()
+            .output(lead, key)
+            .char_output()
+            .unwrap()
+            .into(),
+    }
+}
+
+type Rules<'a> = &'a [(&'a str, &'a str)];
+
+/// With the text before it, the key and what mana2's rules say that it types.
+type Presses<'a> = &'a [(&'a str, &'a str, &'a str)];
+
+#[test]
+fn keys_type_what_the_rules_say() {
+    let tests: [(&str, Rules, Presses, &[&str]); 9] = [
+        (
+            "a b c @",
+            &[("a@", "ab"), ("b@", "bb"), ("ab", "ac"), ("ac", "ab")],
+            &[
+                ("a", "@", "b"),
+                ("b", "@", "b"),
+                ("a", "b", "c"),
+                ("a", "c", "b"),
+                ("b", "c", "c"),
+            ],
+            &[],
+        ),
+        // Repeat, and a second key for c
+        (
+            "a b c * #",
+            &[
+                ("a*", "aa"),
+                ("b*", "bb"),
+                ("c*", "cc"),
+                ("a#", "ac"),
+                ("b#", "bc"),
+            ],
+            &[
+                ("a", "*", "a"),
+                ("c", "*", "c"),
+                ("a", "#", "c"),
+                ("b", "#", "c"),
+            ],
+            &[],
+        ),
+        // Rules can type more than one character, and be for more than one
+        (
+            "a b @",
+            &[("a@", "abab"), ("ba@", "baa")],
+            &[("a", "@", "bab"), ("ba", "@", "a"), ("aa", "@", "bab")],
+            &[],
+        ),
+        // The swap after a is also there after da
+        (
+            "a b c d e f",
+            &[("ab", "ac"), ("ac", "ab"), ("dae", "daf"), ("daf", "dae")],
+            &[
+                ("da", "b", "c"),
+                ("da", "c", "b"),
+                ("da", "e", "f"),
+                ("a", "e", "e"),
+                ("a", "b", "c"),
+            ],
+            &[],
+        ),
+        // Unless there's a rule against it
+        (
+            "a b c d",
+            &[("ab", "ac"), ("ac", "ab"), ("dab", "dab"), ("dac", "dac")],
+            &[
+                ("da", "b", "b"),
+                ("da", "c", "c"),
+                ("a", "b", "c"),
+                ("ba", "b", "c"),
+            ],
+            &[],
+        ),
+        // c would still have to type b after da
+        (
+            "a b c d e",
+            &[("ab", "ac"), ("ac", "ab"), ("dab", "dae"), ("dae", "dab")],
+            &[("da", "b", "e"), ("da", "e", "b"), ("a", "b", "c")],
+            &["swaps that a longer rule for one of the keys breaks: dac -> dab"],
+        ),
+        (
+            "a b c d @",
+            &[
+                ("ab", "ac"),
+                ("ac", "ab"),
+                ("Ab", "Ad"),
+                ("Ad", "Ab"),
+                ("a@", "ad"),
+                ("A@", "Ab"),
+            ],
+            &[("a", "b", "c"), ("a", "d", "d"), ("a", "@", "d")],
+            &[
+                "rules after an uppercase letter that has other rules in lowercase: Ab -> Ad, Ad -> Ab, A@ -> Ab",
+            ],
+        ),
+        (
+            "a b c @",
+            &[("Ab", "Ac"), ("Ac", "Ab"), ("B@", "Bc")],
+            &[("A", "b", "c"), ("B", "c", "c"), ("b", "@", "c")],
+            &["that rules are only for uppercase, they also work after the lowercase of: A, B"],
+        ),
+        (
+            "a b [ =",
+            &[("a[", "ab"), ("a=", "a["), ("b[", "b[")],
+            &[("a", "[", "b"), ("b", "[", "["), ("a", "=", "[")],
+            &[
+                "characters that nothing types anymore, because the rules for their key replace them: [, =",
+            ],
+        ),
+    ];
+
+    for (row, rules, presses, expected) in tests {
+        let Import { dof, lost } = read(&file([row, "", ""], rules));
+        for (lead, key, output) in presses {
+            assert_eq!(
+                press(&dof, row, lead, key),
+                *output,
+                "{key} after {lead} in {row}"
+            );
+        }
+        assert_eq!(lost, expected, "{row}");
+    }
+}
+
+#[test]
+fn shorter_swaps_that_are_still_in_the_file_are_reported() {
+    let export = mana2(
+        r#"{
+            "name": "Exceptions",
+            "board": "ansi",
+            "layers": { "main": ["a b c d e", "~ ~ spc"] },
+            "adaptive": { "a": ["b c"], "da": [], "ea": ["b d"] },
+            "fingering": ["0 1 2 3 3", "3 3 4"]
+        }"#,
+    );
+    assert_eq!(
+        export.lost,
+        [
+            "that da turns off the swaps after a for these keys: b c",
+            "that ea turns off the swaps after a for these keys: c"
+        ]
+    );
+}
+
+#[test]
+fn inputs_can_be_a_text_or_a_list() {
+    let text = file(["a b c @", "", ""], &[("a@", "aa"), ("b@", "bc")]);
+    let text = text.replace(r#""a@""#, r#"["a@"]"#);
+    let combo = |inputs| format!(r#"{{ "combos": [{{ "inputs": {inputs}, "output": "x" }}], "#);
+    let with_text = read(&text.replacen('{', &combo(r#""ab""#), 1));
+    let with_list = read(&text.replacen('{', &combo(r#"["ab"]"#), 1));
+
+    assert_eq!(with_text, with_list);
+    assert_eq!(with_text.dof.magic().key("mgc").unwrap().len(), 2);
+    assert_eq!(with_text.dof.combos().0["main"].len(), 1);
+
+    // Every input in a list is a rule of its own
+    let text = text.replace(r#"["a@"]"#, r#"["a@", "ab@"]"#);
+    let text = text.replace(r#""output":"aa""#, r#""output":"abc""#);
+    let Import { dof, lost } = read(&text);
+    let rules = dof.magic().key("mgc").unwrap();
+    assert_eq!([rules.rule("a"), rules.rule("ab")], [Some("bc"), Some("c")]);
     assert!(lost.is_empty(), "{lost:?}");
 }
 
 #[test]
-fn rules_that_dont_fit_are_reported() {
-    let rules = [
-        ("ab", "ac"),
-        ("a@", "ab"),
-        ("@@", "@b"),
-        ("b@", "xy"),
-        ("ax", "ay"),
-        // @ is a magic key, so it can't trade places with c
-        ("bc", "b@"),
-        ("b@", "bc"),
-    ];
-    let Import { dof, lost } = read(&file(["a b c @", "", ""], &rules));
+fn what_mana2_ignores_doesnt_make_a_file_unreadable() {
+    let text = file(["a b @", "", ""], &[("a@", "aa")]);
+    let text = text.replacen(
+        r#""rules":["#,
+        r#""magicKeys":["repeat","b"],"rules":[{"inputs":"b@"},{"output":"x"},"#,
+        1,
+    );
+    let text = text.replacen(
+        '{',
+        r#"{ "layers": [{}], "combos": [{ "inputs": ["ab"] }], "#,
+        1,
+    );
+    let Import { dof, lost } = read(&text);
 
-    assert_eq!(main_layer(&dof), ["a b c &mgc", "spc"]);
-    assert_eq!(dof.magic().key("mgc").unwrap().len(), 2);
-    assert!(dof.adaptive().is_empty());
+    assert_eq!(main_layer(&dof), ["a b &mgc", "spc"]);
     assert_eq!(
         lost,
         [
-            "rules that change more than what one key types: b@ -> xy, ax -> ay",
-            "rules for after a magic key: @@ -> @b",
-            "rules for a letter or punctuation key that doesn't trade places with another key: ab -> ac, bc -> b@",
+            "the combo ab -> ",
+            "rules that change more than what one key types: b@ -> ,  -> x",
+            "a layer without a name"
         ]
     );
 }
@@ -421,6 +588,36 @@ fn half_rows_keep_their_offsets() {
     assert_eq!(rows[0], [(0.0, 0.5), (1.0, 0.25), (2.0, 0.5), (3.0, 0.25)]);
     let (_, rows) = half_rows(false, &[0.5, 0.25, 0.0, 0.75]);
     assert_eq!(rows[1], [(0.0, 1.5), (1.0, 1.25), (2.0, 1.0), (3.0, 1.75)]);
+}
+
+#[test]
+fn rules_that_dont_fit_are_reported() {
+    let rules = [
+        ("ab", "ac"),
+        ("a@", "ab"),
+        ("@@", "@b"),
+        ("b@", "xy"),
+        ("ax", "ay"),
+        ("ah", "ab"),
+        // @ is a magic key, so it can't trade places with c
+        ("bc", "b@"),
+        ("b@", "bc"),
+    ];
+    let Import { dof, lost } = read(&file(["a (b h) c @", "", ""], &rules));
+
+    assert_eq!(main_layer(&dof), ["a b c &mgc", "spc"]);
+    assert_eq!(dof.magic().key("mgc").unwrap().len(), 2);
+    assert!(dof.adaptive().is_empty());
+    assert_eq!(
+        lost,
+        [
+            "rules that change more than what one key types: b@ -> xy",
+            "rules for a key that isn't on the layout: ax -> ay",
+            "rules for a character on a hold, which can't have rules: ah -> ab",
+            "rules for after a magic key: @@ -> @b",
+            "rules for a letter or punctuation key that doesn't trade places with another key: ab -> ac, bc -> b@",
+        ]
+    );
 }
 
 #[test]

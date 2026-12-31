@@ -10,7 +10,7 @@ use libdof::{
     magic::{Magic, MagicKey},
 };
 
-use super::{Board, Combo, LayoutFile, Rule};
+use super::{Board, Combo, LayoutFile, Rule, SYMBOLS};
 use crate::{Import, ImportError};
 
 /// Characters other than letters and digits that still are themselves if they have rules, instead of
@@ -112,7 +112,10 @@ pub fn import(text: &str) -> Result<Import, ImportError> {
     // Before the symbols for magic keys are replaced, because combos use those
     let combos = read_combos(&file.combos, &rows, &mut lost);
     let (magic, adaptive) = read_rules(&file.magic, &mut rows, &mut lost)?;
-    lost.extend(file.layers.iter().map(|l| format!("the {} layer", l.name)));
+    lost.extend(file.layers.iter().map(|layer| match layer.name.as_str() {
+        "" => "a layer without a name".into(),
+        name => format!("the {name} layer"),
+    }));
 
     let grid = |key: fn(&Cell) -> &Key| {
         let rows = rows
@@ -428,7 +431,8 @@ fn read_combos(
     let mut read = Vec::new();
     let mut seen = HashSet::new();
     for Combo { inputs, output } in combos {
-        let keys = match &inputs[..] {
+        let inputs = inputs.as_slice();
+        let keys = match inputs {
             [keys] => keys.chars().map(|c| positions.get(&c).copied()).collect(),
             _ => None,
         };
@@ -483,42 +487,84 @@ fn read_rules(
         }
     };
 
-    let mut rules = Rules::new();
-    let mut unreadable = Vec::new();
+    let holds = rows.iter().flatten().filter_map(|c| typed_char(&c.hold));
+    let holds = holds.collect::<HashSet<_>>();
+    let mut read = Vec::new();
+    let mut on_hold = Vec::new();
+    let mut without_key = Vec::new();
+    let mut other = Vec::new();
     for Rule { inputs, output } in &file.rules {
-        let mut lead = inputs.chars();
-        let key = lead.next_back().filter(|key| amounts.contains_key(key));
-        let lead = lead.as_str();
+        if inputs.as_slice().is_empty() {
+            other.push(format!(" -> {output}"));
+        }
+        for input in inputs.as_slice() {
+            let mut lead = input.chars();
+            let key = lead.next_back();
+            let lead = lead.as_str();
 
-        match (key, output.strip_prefix(lead)) {
-            (Some(key), Some(output)) if !lead.is_empty() => {
-                let rules = rules.entry(key).or_default();
-                rules.insert(lead.into(), output.into());
-            }
-            _ => unreadable.push(format!("{inputs} -> {output}")),
+            let list = match (key, output.strip_prefix(lead)) {
+                (Some(key), _) if !amounts.contains_key(&key) && holds.contains(&key) => {
+                    &mut on_hold
+                }
+                (Some(key), _) if !amounts.contains_key(&key) => &mut without_key,
+                (Some(key), Some(output)) if !lead.is_empty() => {
+                    read.push((lead, key, output));
+                    continue;
+                }
+                _ => &mut other,
+            };
+            list.push(format!("{input} -> {output}"));
         }
     }
-    for (key, rules) in &mut rules {
-        rules.retain(|_, output| !output.chars().eq([*key]));
-    }
-    lose("rules that change more than what one key types", unreadable);
+    lose("rules that change more than what one key types", other);
+    lose("rules for a key that isn't on the layout", without_key);
+    lose(
+        "rules for a character on a hold, which can't have rules",
+        on_hold,
+    );
 
+    // A .dof ignores the case of a lead, so there can only be one of them
+    let mut leads = HashMap::new();
+    for (lead, ..) in &read {
+        let lower = lowercase(lead);
+        if lower == *lead {
+            leads.insert(lower, *lead);
+        } else {
+            leads.entry(lower).or_insert(*lead);
+        }
+    }
+    let mut rules = Rules::new();
+    let mut other_case = Vec::new();
+    for (lead, key, output) in read {
+        if leads[&lowercase(lead)] == lead {
+            let rules = rules.entry(key).or_default();
+            rules.insert(lead.into(), output.into());
+        } else {
+            other_case.push(format!("{lead}{key} -> {lead}{output}"));
+        }
+    }
+    lose(
+        "rules after an uppercase letter that has other rules in lowercase",
+        other_case,
+    );
+
+    let is_itself = |key: char, output: &str| output.chars().eq([key]);
     let is_symbol =
         |c: &char| !(PUNCTUATION.contains(*c) || c.is_alphanumeric()) || c.is_uppercase();
-    let magic_keys = file.magic_keys.iter().flat_map(|keys| keys.chars());
-    let mut symbols = magic_keys.collect::<HashSet<_>>();
+    let mut symbols = HashSet::new();
     // Keys that turn out to be a symbol can't be in a swap, which can leave other keys with a rule
     let (swaps, swapped) = loop {
         let swaps = find_swaps(&rules, |c| {
-            !symbols.contains(&c) && amounts.get(&c) == Some(&1)
+            c != ' ' && !symbols.contains(&c) && amounts.get(&c) == Some(&1)
         });
         let swapped = swaps
             .iter()
-            .flat_map(|(lead, swaps)| swaps.iter().flatten().map(|key| (lead.clone(), *key)))
+            .flat_map(|(lead, swaps)| swaps.circles.iter().flatten().map(|c| (lead.clone(), *c)))
             .collect::<HashSet<_>>();
         let has_other_rules = |(key, rules): &(&char, &BTreeMap<String, String>)| {
-            let mut leads = rules.keys();
-            leads.any(|lead| !swapped.contains(&(lead.clone(), **key)))
+            rules.iter().any(|(lead, output)| {
+                !is_itself(**key, output) && !swapped.contains(&(lowercase(lead), **key))
+            })
         };
 
         let known = symbols.len();
@@ -530,38 +576,67 @@ fn read_rules(
     };
 
     let has_symbol = |text: &str| text.chars().any(|c| symbols.contains(&c));
+    let is_swapped = |lead: &str, key: char| swapped.contains(&(lead.into(), key));
     let mut after_symbol = Vec::new();
     let mut one_way = Vec::new();
+    let mut after_longer = Vec::new();
     for (key, rules) in &mut rules {
         rules.retain(|lead, output| {
             let rule = || format!("{lead}{key} -> {lead}{output}");
+            let changes = !is_itself(*key, output);
             if has_symbol(lead) {
-                after_symbol.push(rule());
+                after_symbol.extend(changes.then(rule));
                 return false;
             }
-            if !symbols.contains(key) && !swapped.contains(&(lead.clone(), *key)) {
+            if changes && !symbols.contains(key) && !is_swapped(&lowercase(lead), *key) {
                 one_way.push(rule());
             }
             true
         });
+    }
+
+    let mut adaptive = Adaptive::default();
+    let mut in_swaps = HashSet::new();
+    let mut uppercase = BTreeSet::new();
+    let lengths = swaps.keys().map(String::len).collect();
+    for (lower, Swaps { outputs, circles }) in &swaps {
+        let lead = leads[lower];
+        if has_symbol(lead) {
+            continue;
+        }
+
+        for (key, output) in outputs {
+            let is_lost = key != output && !is_swapped(lower, *key);
+            if is_lost
+                && !rules[key].contains_key(lead)
+                && shorter_leads(lower, &lengths).any(|lead| is_swapped(lead, *key))
+            {
+                after_longer.push(format!("{lead}{key} -> {lead}{output}"));
+            }
+        }
+
+        let mut shorter = shorter_leads(lower, &lengths);
+        let shorter = shorter.find_map(|lead| Some(&swaps.get(lead)?.circles));
+        if circles != shorter.unwrap_or(&Vec::new()) {
+            in_swaps.extend(circles.iter().flatten().copied());
+            if lead != lower {
+                uppercase.insert(lead);
+            }
+            let circles = circles
+                .iter()
+                .map(|s| s.iter().map(|c| Key::Char(*c)).collect());
+            adaptive.add_rule(lower, circles.collect())?;
+        }
     }
     lose("rules for after a magic key", after_symbol);
     lose(
         "rules for a letter or punctuation key that doesn't trade places with another key",
         one_way,
     );
-
-    let mut adaptive = Adaptive::default();
-    let mut in_swaps = HashSet::new();
-    for (lead, swaps) in &swaps {
-        if !has_symbol(lead) {
-            in_swaps.extend(swaps.iter().flatten().copied());
-            let swaps = swaps
-                .iter()
-                .map(|s| s.iter().map(|c| Key::Char(*c)).collect());
-            adaptive.add_rule(&lowercase(lead), swaps.collect())?;
-        }
-    }
+    lose(
+        "swaps that a longer rule for one of the keys breaks",
+        after_longer,
+    );
 
     let letters = rows
         .iter()
@@ -573,6 +648,7 @@ fn read_rules(
     let no_rules = BTreeMap::new();
     let mut keys = HashMap::new();
     let mut magic_keys = Vec::new();
+    let mut replaced = Vec::new();
 
     for cell in rows.iter_mut().flatten() {
         let Key::Char(symbol) = cell.tap else {
@@ -597,6 +673,10 @@ fn read_rules(
         cell.tap = keys
             .entry(symbol)
             .or_insert_with(|| {
+                if symbol.is_ascii_punctuation() && !SYMBOLS.contains(&symbol) {
+                    replaced.push(symbol.to_string());
+                }
+
                 if rules.iter().all(|(lead, output)| lead == output) && has_all_letters(None, true)
                 {
                     return Key::Special(SpecialKey::Repeat);
@@ -618,54 +698,90 @@ fn read_rules(
                 };
                 let mut key = MagicKey::new(&label);
                 for (lead, output) in rules {
-                    key.add_rule(&lowercase(lead), output);
+                    let lower = lowercase(lead);
+                    key.add_rule(&lower, output);
+                    if lower != *lead {
+                        uppercase.insert(lead);
+                    }
                 }
                 magic_keys.push(key);
                 Key::Magic { label }
             })
             .clone();
     }
+    lose(
+        "characters that nothing types anymore, because the rules for their key replace them",
+        replaced,
+    );
+    lose(
+        "that rules are only for uppercase, they also work after the lowercase of",
+        uppercase.into_iter().map(String::from).collect(),
+    );
 
     Ok((Magic::new(&magic_keys), adaptive))
 }
 
-/// Finds the keys that trade places after each lead, or rotate if there are more than two.
-fn find_swaps(rules: &Rules, can_swap: impl Fn(char) -> bool) -> BTreeMap<String, Vec<Vec<char>>> {
-    let mut leads = BTreeMap::<&String, BTreeMap<char, char>>::new();
-    for (key, rules) in rules {
+struct Swaps {
+    /// What keys type, also because of a rule with a shorter lead.
+    outputs: BTreeMap<char, char>,
+    /// Keys that trade places, or rotate if there are more than two.
+    circles: Vec<Vec<char>>,
+}
+
+/// Finds the swaps after each lead, in lowercase.
+fn find_swaps(rules: &Rules, can_swap: impl Fn(char) -> bool) -> BTreeMap<String, Swaps> {
+    let mut leads = BTreeMap::<String, BTreeMap<char, char>>::new();
+    for (key, rules) in rules.iter().filter(|(key, _)| can_swap(**key)) {
         for (lead, output) in rules {
             let mut chars = output.chars();
-            if let (Some(output), None) = (chars.next(), chars.next())
-                && can_swap(*key)
-                && can_swap(output)
-                && output != ' '
-                && *key != ' '
-            {
-                leads.entry(lead).or_default().insert(*key, output);
-            }
+            let output = match (chars.next(), chars.next()) {
+                (Some(output), None) if can_swap(output) => output,
+                _ => *key,
+            };
+            let outputs = leads.entry(lowercase(lead)).or_default();
+            outputs.insert(*key, output);
         }
     }
 
-    let mut swaps = BTreeMap::new();
-    for (lead, outputs) in leads {
-        let mut seen = HashSet::new();
-        for &start in outputs.keys() {
-            let mut path = Vec::new();
-            let mut key = start;
-            while seen.insert(key) {
-                path.push(key);
-                key = *outputs.get(&key).unwrap_or(&key);
-            }
-
-            let circle = path.iter().position(|c| *c == key).map(|i| &path[i..]);
-            if let Some(circle) = circle.filter(|circle| circle.len() > 1) {
-                let swaps: &mut Vec<_> = swaps.entry(lead.clone()).or_default();
-                swaps.push(circle.to_vec());
+    // In a .dof only the swaps of the longest lead apply, so those need the other ones too
+    let lengths = leads.keys().map(String::len).collect();
+    let with_shorter = |(lead, outputs): (&String, &BTreeMap<char, char>)| {
+        let mut outputs = outputs.clone();
+        for shorter in shorter_leads(lead, &lengths).filter_map(|lead| leads.get(lead)) {
+            for (key, output) in shorter {
+                outputs.entry(*key).or_insert(*output);
             }
         }
+
+        let circles = find_circles(&outputs);
+        (lead.clone(), Swaps { outputs, circles })
+    };
+    leads.iter().map(with_shorter).collect()
+}
+
+/// The ends of a lead that could also be one, longest first.
+fn shorter_leads<'a>(lead: &'a str, lengths: &BTreeSet<usize>) -> impl Iterator<Item = &'a str> {
+    let lengths = lengths.range(..lead.len()).rev();
+    lengths.filter_map(|length| lead.get(lead.len() - length..))
+}
+
+fn find_circles(outputs: &BTreeMap<char, char>) -> Vec<Vec<char>> {
+    let mut circles = Vec::new();
+    let mut seen = HashSet::new();
+
+    for &start in outputs.keys() {
+        let mut path = Vec::new();
+        let mut key = start;
+        while seen.insert(key) {
+            path.push(key);
+            key = *outputs.get(&key).unwrap_or(&key);
+        }
+
+        let circle = path.iter().position(|c| *c == key).map(|i| &path[i..]);
+        circles.extend(circle.filter(|c| c.len() > 1).map(<[_]>::to_vec));
     }
 
-    swaps
+    circles
 }
 
 // The same as what libdof does with the text before a rule
