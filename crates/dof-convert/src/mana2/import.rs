@@ -24,18 +24,13 @@ struct Cell {
 }
 
 pub fn import(text: &str) -> Result<Import, ImportError> {
-    let mut file = serde_json::from_str::<LayoutFile>(&to_json(text))?;
-    join_half_rows(&mut file);
+    let file = serde_json::from_str::<LayoutFile>(&to_json(text))?;
 
     let mut lost = Vec::new();
     let mut rows = Vec::new();
     for (y, row) in file.layout.fingers.iter().enumerate() {
         let place = format!("row {}", y + 1);
         let mut keys = read_row(row, &place, &mut lost)?;
-        while keys.last() == Some(&(Key::Empty, Key::Empty)) {
-            keys.pop();
-        }
-
         let fingers = file.fingermap.get(y).map_or("", String::as_str);
         let fingers = fingers
             .split_whitespace()
@@ -46,6 +41,9 @@ pub fn import(text: &str) -> Result<Import, ImportError> {
                 })
             })
             .collect::<Result<Vec<Finger>, _>>()?;
+        while keys.len() > fingers.len() && keys.last() == Some(&(Key::Empty, Key::Empty)) {
+            keys.pop();
+        }
         if fingers.len() < keys.len() {
             return Err(ImportError::NotEnoughFingers {
                 place,
@@ -60,6 +58,29 @@ pub fn import(text: &str) -> Result<Import, ImportError> {
                 .map(|((tap, hold), finger)| Cell { tap, hold, finger })
                 .collect::<Vec<_>>(),
         );
+    }
+
+    // akl.gg and older versions of mana2 also have three rows with each hand on its own line
+    let mut left_halves = None;
+    if has_half_rows(&file) {
+        let mut halves = rows.into_iter();
+        rows = Vec::new();
+        let mut lengths = Vec::new();
+        while let (Some(mut left), Some(right)) = (halves.next(), halves.next()) {
+            lengths.push(left.len());
+            left.extend(right);
+            rows.push(left);
+        }
+        left_halves = Some(lengths);
+    }
+
+    for row in &mut rows {
+        while row
+            .last()
+            .is_some_and(|c| c.tap.is_empty() && c.hold.is_empty())
+        {
+            row.pop();
+        }
     }
     while rows.last().is_some_and(Vec::is_empty) {
         rows.pop();
@@ -83,7 +104,7 @@ pub fn import(text: &str) -> Result<Import, ImportError> {
         lost.push("thumb keys after the first two groups".into());
     }
 
-    let board = place_keys(&mut rows, thumbs, &file.board, &mut lost)?;
+    let board = place_keys(&mut rows, left_halves, thumbs, &file.board, &mut lost)?;
     if !rows.iter().flatten().any(|cell| cell.tap.is_char()) {
         return Err(ImportError::NoKeys);
     }
@@ -176,27 +197,16 @@ fn to_json(text: &str) -> String {
     String::from_utf8(json).expect("only whole characters are replaced")
 }
 
-/// akl.gg also accepts three rows with each hand on its own line.
-fn join_half_rows(file: &mut LayoutFile) {
+fn has_half_rows(file: &LayoutFile) -> bool {
     let is_half = |(y, row): (usize, &String)| {
         let mut fingers = row.split_whitespace().map(str::parse::<Finger>).peekable();
         fingers.peek().is_some()
             && fingers.all(|f| f.is_ok_and(|f| f.is_on_left_hand() == y.is_multiple_of(2)))
     };
-    if file.layout.fingers.len() != 6
-        || file.fingermap.len() != 6
-        || !file.fingermap.iter().enumerate().all(is_half)
-    {
-        return;
-    }
 
-    for rows in [&mut file.layout.fingers, &mut file.fingermap] {
-        *rows = rows.chunks(2).map(|halves| halves.join(" ")).collect();
-    }
-    let stagger = &mut file.board.row_or_column_stagger;
-    if file.board.is_row_staggered && stagger.len() == 6 {
-        *stagger = stagger.iter().copied().step_by(2).collect();
-    }
+    file.layout.fingers.len() == 6
+        && file.fingermap.len() == 6
+        && file.fingermap.iter().enumerate().all(is_half)
 }
 
 /// Reads what each key in a row does when it's tapped and held.
@@ -286,8 +296,10 @@ fn read_key(text: &str, place: &str, lost: &mut Vec<String>) -> Result<Key, Impo
 }
 
 /// Adds the thumb keys to the other rows, and gives the keyboard that all of them are on.
+/// `left_halves` has the length of the left half of each row, if the hands are on their own lines.
 fn place_keys(
     rows: &mut Vec<Vec<Cell>>,
+    left_halves: Option<Vec<usize>>,
     [left, right]: [Vec<Cell>; 2],
     board: &Board,
     lost: &mut Vec<String>,
@@ -295,12 +307,25 @@ fn place_keys(
     if board.split_angle != 0.0 {
         lost.push("the angle between the hands".into());
     }
+    if board.mirror_left_row_stagger {
+        lost.push(
+            "the mirrored stagger of the left hand, it's the same as on the right hand".into(),
+        );
+    }
 
     let stagger = &board.row_or_column_stagger;
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut positions = Vec::new();
     for (y, row) in rows.iter().enumerate() {
         let row = (0..row.len()).map(|x| {
-            let i = if board.is_row_staggered { y } else { x };
+            let left = left_halves.as_ref().map(|halves| halves[y]);
+            // With half rows there can be an offset for each half, or just for the whole rows
+            let i = match (board.is_row_staggered, left) {
+                (true, Some(left)) if stagger.len() > rows.len() => 2 * y + usize::from(x >= left),
+                (true, _) => y,
+                (false, Some(left)) if stagger.len() < width && x >= left => x - left,
+                (false, _) => x,
+            };
             let offset = *stagger.get(i).ok_or(ImportError::NotEnoughStagger {
                 line: if board.is_row_staggered {
                     "row"
@@ -310,10 +335,7 @@ fn place_keys(
                 offsets: stagger.len(),
             })?;
 
-            // This also moves the right hand, but it's how mana2 does it
-            let is_mirrored = board.mirror_left_row_stagger && y.is_multiple_of(2);
             Ok(match board.is_row_staggered {
-                true if is_mirrored => (x as f64 - offset, y as f64),
                 true => (x as f64 + offset, y as f64),
                 false => (x as f64, y as f64 + offset),
             })

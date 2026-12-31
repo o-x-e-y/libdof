@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, process::Command};
 use dof_convert::{Export, Format, Import, export, import};
 use libdof::{
     Dof, Keyboard,
-    dofinitions::{FormFactor, Key, SpecialKey},
+    dofinitions::{Finger, FormFactor, Key, SpecialKey},
     interaction::Pos,
 };
 use serde_json::{Value, json};
@@ -287,7 +287,7 @@ fn comments_nulls_and_groups() {
                 "thumbs": ["repeat"],
             },
             "fingermap": ["0 1 2 3 3 3 3", "0 1 2 3", "9"],
-            "board": { "rowOrColumnStagger": [1, 0.5, 0, 0, 0, 0, 0,], "splitAngle": null },
+            "board": { "rowOrColumnStagger": [1, 0.5, 0, 0, 0, 0, 0,], "splitAngle": null, "mirrorLeftRowStagger": true },
             "combos": [
                 { "inputs": ["cd"], "output": "word" },
                 { "inputs": ["dc"], "output": "x" },
@@ -307,7 +307,7 @@ fn comments_nulls_and_groups() {
         Some(&Key::Special(SpecialKey::Shift))
     );
     assert_eq!(dof.combos().0["main"].len(), 1);
-    assert_eq!(lost.len(), 8, "{lost:#?}");
+    assert_eq!(lost.len(), 9, "{lost:#?}");
 }
 
 #[test]
@@ -378,6 +378,49 @@ fn rules_that_dont_fit_are_reported() {
             "rules for a letter or punctuation key that doesn't trade places with another key: ab -> ac, bc -> b@",
         ]
     );
+}
+
+/// The positions of the keys on a layout with half rows.
+fn half_rows(is_row_staggered: bool, stagger: &[f64]) -> (Dof, Vec<Vec<(f64, f64)>>) {
+    let text = json!({
+        "layout": { "fingers": ["a b", "c d", "e f", "g h", "i j", "k l"] },
+        "fingermap": ["2 3", "6 7", "2 3 3", "6 7", "2 3", "6 7"],
+        "board": { "isRowStaggered": is_row_staggered, "rowOrColumnStagger": stagger }
+    });
+    let Import { dof, lost } = read(&text.to_string());
+    assert!(lost.is_empty(), "{lost:?}");
+
+    // The extra finger in the third line isn't for the right hand
+    assert_eq!(
+        dof.fingering().rows().nth(1).unwrap()[2],
+        Finger::RI,
+        "{dof:?}"
+    );
+    let rows = dof.board().rows();
+    let rows = rows.map(|row| row.iter().map(|key| (key.x(), key.y())).collect());
+    let positions = rows.collect();
+    (dof, positions)
+}
+
+#[test]
+fn half_rows_keep_their_offsets() {
+    let ansi = [
+        vec![0.0, 0.25, 0.75],
+        vec![0.0, 0.0, 0.25, 0.25, 0.75, 0.75],
+    ];
+    for stagger in ansi {
+        assert_eq!(half_rows(true, &stagger).0.form_factor(), FormFactor::Ansi);
+    }
+
+    let (_, rows) = half_rows(true, &[0.0, 0.5, 0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(rows[0], [(0.0, 0.0), (1.0, 0.0), (2.5, 0.0), (3.5, 0.0)]);
+    assert_eq!(rows[2], [(0.0, 2.0), (1.0, 2.0), (3.0, 2.0), (4.0, 2.0)]);
+
+    // An offset for each column of a half, or for all columns
+    let (_, rows) = half_rows(false, &[0.5, 0.25, 0.0]);
+    assert_eq!(rows[0], [(0.0, 0.5), (1.0, 0.25), (2.0, 0.5), (3.0, 0.25)]);
+    let (_, rows) = half_rows(false, &[0.5, 0.25, 0.0, 0.75]);
+    assert_eq!(rows[1], [(0.0, 1.5), (1.0, 1.25), (2.0, 1.0), (3.0, 1.75)]);
 }
 
 #[test]

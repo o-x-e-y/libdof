@@ -58,6 +58,7 @@ assert!(result.lost.is_empty());
 - Uppercase letters and everything except letters, digits, space and `.,;:'"/?!-()` count as symbols, and
   so does what's in `magicKeys`. Other keys keep their character, so their rules are lost if they aren't
   swaps.
+- Three rows with each hand on its own line, like in akl.gg and older files, are also read.
 - Rows with an offset of 0, 0.25 and 0.75 are put on an `ansi` board, and 0, 0.25 and -0.25 on `iso`.
   Other layouts get a position for each key.
 - Thumb keys don't have a position in the file. They start at the space bar, or else below the middle.
