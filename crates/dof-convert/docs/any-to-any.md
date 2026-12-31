@@ -1,6 +1,7 @@
 # Any-to-any conversion
 
-Status: spec, nothing here is built except the writers for mana2 and kanata.
+Status: the reader for mana2 and akl.gg and the writers for mana2 and kanata are built, the rest is a
+spec.
 
 ## Goal
 
@@ -11,7 +12,7 @@ one for every other format.
 | Format | Read | Write |
 |---|---|---|
 | `.dof` | libdof | libdof |
-| mana2, akl.gg | new, simple | done |
+| mana2, akl.gg | done | done |
 | kanata | new, by pressing the keys | done |
 | ZMK | new, from the keymap | new, proven |
 | QMK | new, layers only | new, proven |
@@ -106,12 +107,14 @@ board that the layout doesn't mention are `&none` or `KC_NO`. Both are listed.
 
 ### mana2 and akl.gg
 
-JSON, with the structs that the writer has already.
-- Two rules that are each other's opposite become an adaptive swap, like akl.gg does.
-- A key with only `x → xx` rules becomes a repeat key.
+Built, see the [readme](../README.md#reading-mana2-and-aklgg). It's JSON, with the structs of the writer.
+- Two rules that are each other's opposite become an adaptive swap, like akl.gg does. Three or more keys
+  can also rotate.
+- A key with only `x → xx` rules becomes a repeat key, if it has one for every letter.
 - A symbol that always types the same letter becomes a second key for that letter.
-- Other keys with rules become magic keys.
-- Row stagger 0, 0.25, 0.75 becomes `ansi`. Others become explicit positions.
+- Other symbols with rules become magic keys. A letter with a rule that isn't a swap stays a letter,
+  because a magic key doesn't type anything by itself.
+- Row stagger 0, 0.25, 0.75 becomes `ansi`, and 0, 0.25, -0.25 `iso`. Others become explicit positions.
 - The name is the file name. The format has no author, year or link.
 
 Skip magic of akl.gg isn't in the file as rules, only in a comment, so it can't be read.
@@ -161,8 +164,8 @@ These exist in several of the formats and stay out, so `X → Y` loses them even
 dof-convert <INPUT> <OUTPUT> [--from FORMAT] [--to FORMAT] [--board FILE]
 ```
 
-Formats follow from the file names: `.dof`, `.jsonc`, `.kbd`, `.keymap`, and `.json` for QMK. This replaces
-the current `dof-convert <FORMAT> <INPUT> [OUTPUT]`.
+Formats follow from the file names: `.dof`, `.jsonc`, `.kbd`, `.keymap`, and `.json` for QMK. Everything
+except `--board` is built.
 
 ```rust
 pub fn import(text: &str, format: Format, options: &Options) -> Result<Import, Error>; // dof + lost
