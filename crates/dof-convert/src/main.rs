@@ -1,10 +1,16 @@
-use std::{error::Error, path::Path, process::ExitCode};
+use std::{
+    error::Error,
+    fs::OpenOptions,
+    io::{ErrorKind, Write},
+    path::Path,
+    process::ExitCode,
+};
 
 use dof_convert::{Format, export, import};
 use libdof::{Dof, DofInternal};
 
 const USAGE: &str = "\
-Usage: dof-convert <INPUT> <OUTPUT> [--from FORMAT] [--to FORMAT]
+Usage: dof-convert <INPUT> <OUTPUT> [--from FORMAT] [--to FORMAT] [-f | --force]
 
 Formats:
   dof         .dof
@@ -12,15 +18,19 @@ Formats:
   kanata      .kbd for kanata, only as output
 
 The formats follow from the file names. Use --from and --to for files with another extension.
+If OUTPUT exists already, it's only replaced with --force.
 What can't be converted is listed on stderr.";
 
 /// `None` is for .dof.
 fn format(path: &str, option: &str, name: Option<&str>) -> Result<Option<Format>, Box<dyn Error>> {
+    let names = Format::ALL.map(Format::name).join(", ");
     if let Some(name) = name {
-        return match name {
-            "dof" => Ok(None),
-            name => Ok(Some(name.parse()?)),
-        };
+        if name.eq_ignore_ascii_case("dof") {
+            return Ok(None);
+        }
+        let format = name.parse().map(Some);
+        return format
+            .map_err(|_| format!("unknown format '{name}', expected one of: dof, {names}").into());
     }
 
     let extension = Path::new(path).extension().unwrap_or_default();
@@ -32,7 +42,6 @@ fn format(path: &str, option: &str, name: Option<&str>) -> Result<Option<Format>
         .into_iter()
         .find(|f| is_extension(f.extension()));
     format.map(Some).ok_or_else(|| {
-        let names = Format::ALL.map(Format::name).join(", ");
         format!(
             "can't tell the format of {path} from its name, add {option} with one of: dof, {names}"
         )
@@ -54,6 +63,7 @@ fn run(
     output: &str,
     from: Option<&str>,
     to: Option<&str>,
+    force: bool,
 ) -> Result<(), Box<dyn Error>> {
     let from = format(input, "--from", from)?;
     let to = format(output, "--to", to)?;
@@ -83,15 +93,27 @@ fn run(
             export.text
         }
     };
-    std::fs::write(output, text).map_err(|e| format!("can't write {output}: {e}"))?;
 
-    Ok(())
+    let mut options = OpenOptions::new();
+    match force {
+        true => options.create(true).truncate(true),
+        false => options.create_new(true),
+    };
+    let file = options.write(true).open(output);
+    file.and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|e| match e.kind() {
+            ErrorKind::AlreadyExists => {
+                format!("{output} already exists, use --force to replace it").into()
+            }
+            _ => format!("can't write {output}: {e}").into(),
+        })
 }
 
 fn main() -> ExitCode {
     let mut files = Vec::new();
     let mut from = None;
     let mut to = None;
+    let mut force = false;
 
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let mut args = args.iter().map(String::as_str);
@@ -103,6 +125,10 @@ fn main() -> ExitCode {
             }
             "--from" => &mut from,
             "--to" => &mut to,
+            "-f" | "--force" => {
+                force = true;
+                continue;
+            }
             file => {
                 files.push(file);
                 continue;
@@ -116,7 +142,7 @@ fn main() -> ExitCode {
     }
 
     let result = match files[..] {
-        [input, output] => run(input, output, from, to),
+        [input, output] => run(input, output, from, to, force),
         _ => Err(USAGE.into()),
     };
 
