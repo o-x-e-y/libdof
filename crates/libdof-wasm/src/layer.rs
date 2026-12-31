@@ -58,6 +58,12 @@ impl Key {
         libdof::Key::from(self.clone()).is_magic()
     }
 
+    /// Check if the key is of type [`Key::OneShot`](crate::dofinitions::Key::OneShot), which holds a
+    /// modifier or layer until the next key is pressed.
+    pub fn is_one_shot(&self) -> bool {
+        libdof::Key::from(self.clone()).is_one_shot()
+    }
+
     /// Get the output if the key is of type [`Key::Char`](crate::dofinitions::Key::Char).
     pub fn char_output(&self) -> Option<char> {
         libdof::Key::from(self.clone()).char_output()
@@ -98,6 +104,7 @@ impl From<libdof::Key> for Key {
             Special(_) => "Special",
             Layer { .. } => "Layer",
             Magic { .. } => "Magic",
+            OneShot(_) => "OneShot",
         };
 
         let kind = kind_s.to_string();
@@ -114,7 +121,7 @@ impl From<Key> for libdof::Key {
         match key.kind.as_str() {
             "Empty" => Empty,
             "Transparent" => Transparent,
-            "Char" | "Word" | "Special" | "Layer" | "Magic" => {
+            "Char" | "Word" | "Special" | "Layer" | "Magic" | "OneShot" => {
                 libdof::Key::from_str(&key.value).unwrap()
             }
             _ => Empty,

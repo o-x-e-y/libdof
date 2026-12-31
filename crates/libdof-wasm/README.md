@@ -49,14 +49,15 @@ main.set_key(0, 4, "a"); // mutates, throws on invalid pos
 ### Key types
 
 ```js
-// Key has a `kind` field ("Char" | "Word" | "Special" | "Layer" | "Magic" | "Empty" | "Transparent")
-// and convenience methods. Both magic keys and dead keys have the kind "Magic":
+// Key has a `kind` field ("Char" | "Word" | "Special" | "Layer" | "Magic" | "OneShot" | "Empty" |
+// "Transparent") and convenience methods. Both magic keys and dead keys have the kind "Magic":
 key.is_char()        // boolean
 key.is_word()        // boolean
 key.is_empty()       // boolean
 key.is_transparent() // boolean
 key.is_layer()       // boolean
 key.is_magic()       // boolean
+key.is_one_shot()    // boolean
 
 key.char_output()    // string | undefined
 key.word_output()    // string | undefined
@@ -170,6 +171,13 @@ acc.is_empty();          // boolean
 // Array<{ label: string, keys: Key[] }> — every way to type a character with a dead key on the
 // layout: the label of the dead key and the keys pressed after it
 dof.dead_sequences("è");
+```
+
+### Hold
+
+```js
+// Key | undefined — what a key does while it's held, if that's something else than when it's tapped
+dof.hold("main", 1, 0);
 ```
 
 ### Combos

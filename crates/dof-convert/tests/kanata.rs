@@ -87,12 +87,14 @@ fn simulate(config: &str, events: &[(&str, KeyValue)]) -> String {
         }
     }
 
-    let mut shifts = 0;
+    let (mut left_shift, mut right_shift) = (false, false);
     let mut typed = String::new();
     for event in &kanata.kbd_out.outputs.events {
         match event.as_str() {
-            "out:↓LShift" | "out:↓RShift" => shifts += 1,
-            "out:↑LShift" | "out:↑RShift" => shifts -= 1,
+            "out:↓LShift" => left_shift = true,
+            "out:↓RShift" => right_shift = true,
+            "out:↑LShift" => left_shift = false,
+            "out:↑RShift" => right_shift = false,
             _ if event.starts_with("outU:") => typed.extend(event.chars().last()),
             _ => {
                 let Some(name) = event.strip_prefix("out:↓") else {
@@ -111,7 +113,11 @@ fn simulate(config: &str, events: &[(&str, KeyValue)]) -> String {
                     name => panic!("unexpected output {name}"),
                 };
                 let key = Key::Char(c);
-                let key = if shifts > 0 { key.shifted() } else { key };
+                let key = if left_shift || right_shift {
+                    key.shifted()
+                } else {
+                    key
+                };
                 typed.extend(key.char_output());
             }
         }
@@ -121,6 +127,13 @@ fn simulate(config: &str, events: &[(&str, KeyValue)]) -> String {
 
 fn tap(key: &str) -> [(&str, KeyValue); 2] {
     [(key, KeyValue::Press), (key, KeyValue::Release)]
+}
+
+/// Holds a key for long enough to do what's on its hold.
+fn hold(key: &str) -> Vec<(&str, KeyValue)> {
+    let mut events = vec![(key, KeyValue::Press)];
+    events.extend([(key, KeyValue::Repeat); 20]);
+    events
 }
 
 fn type_keys(config: &str, keys: &str) -> String {
@@ -175,9 +188,20 @@ impl Random {
     }
 }
 
-fn assert_types_the_same(json: &str, seed: u64) {
+/// How to type capitals.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shift {
+    Key,
+    Hold(&'static str),
+    OneShot(&'static str),
+}
+
+fn assert_types_the_same(json: &str, shift_with: Shift, seed: u64) {
     let dof = dof(json);
-    let config = kanata(json).text;
+    // Otherwise holding a key right after tapping it repeats the tap
+    let config = kanata(json)
+        .text
+        .replace("(tap-hold $hold-time", "(tap-hold 0");
 
     let mut keys = Vec::new();
     let physical = match dof.form_factor() {
@@ -200,21 +224,32 @@ fn assert_types_the_same(json: &str, seed: u64) {
         starts.push((expected.chars().count(), events.len()));
         let (name, key) = keys[random.below(keys.len())];
         let (next_name, next) = keys[random.below(keys.len())];
-        let shift = random.below(6) == 0;
+        let shift = random.below(6) == 0 && shift_with != Shift::Hold(name);
 
         let (first, _) = press(&dof, &expected, key, shift);
         expected.extend(first);
 
-        if shift {
-            events.push(("lsft", KeyValue::Press));
-            events.extend(tap(name));
-            events.push(("lsft", KeyValue::Release));
-            continue;
+        match shift_with {
+            Shift::Key | Shift::Hold(_) if shift => {
+                let (key, press) = match shift_with {
+                    Shift::Hold(key) => (key, hold(key)),
+                    _ => ("lsft", vec![("lsft", KeyValue::Press)]),
+                };
+                events.extend(press);
+                events.extend(tap(name));
+                events.push((key, KeyValue::Release));
+                continue;
+            }
+            // Only applies to the first of the two keys
+            Shift::OneShot(key) if shift => events.extend(tap(key)),
+            _ => {}
         }
 
         // Two different keys that type the same character can't overlap
         let (second, is_repeat) = press(&dof, &expected, next, false);
-        if name == next_name || (first == second && !is_repeat) {
+        let key = |c: Option<char>| c.map(Key::Char);
+        let is_same = first == second || key(first) == key(second).map(|key| key.shifted());
+        if name == next_name || (is_same && !is_repeat) {
             events.extend(tap(name));
         } else {
             expected.extend(second);
@@ -242,7 +277,7 @@ fn assert_types_the_same(json: &str, seed: u64) {
                 .collect::<String>()
         };
         panic!(
-            "{} with seed {seed} is different after {same} characters\nexpected {:?}\n     got {:?}\nafter {:?}",
+            "{} with {shift_with:?} and seed {seed} is different after {same} characters\nexpected {:?}\n     got {:?}\nafter {:?}",
             dof.name(),
             part(&expected),
             part(&typed),
@@ -254,10 +289,97 @@ fn assert_types_the_same(json: &str, seed: u64) {
 #[test]
 fn random_typing() {
     for seed in 1..=4 {
-        assert_types_the_same(include_str!("../../../example_dofs/opal.dof"), seed);
-        assert_types_the_same(SWAPS_AND_SHIFT, seed);
-        assert_types_the_same(SYMBOLS_WITHOUT_SHIFT, seed);
+        assert_types_the_same(
+            include_str!("../../../example_dofs/opal.dof"),
+            Shift::Key,
+            seed,
+        );
+        assert_types_the_same(SWAPS_AND_SHIFT, Shift::Key, seed);
+        assert_types_the_same(SYMBOLS_WITHOUT_SHIFT, Shift::Key, seed);
     }
+}
+
+#[test]
+fn random_typing_with_holds() {
+    let home_row_mods = include_str!("../../../example_dofs/home_row_mods.dof");
+    let mut own_shift_layer: serde_json::Value = serde_json::from_str(SWAPS_AND_SHIFT).unwrap();
+    let layers = own_shift_layer["layers"].as_object_mut().unwrap();
+    for (layer, row) in [("main", "~ ~ spc !sft"), ("shift", "~ ~ * *")] {
+        layers[layer].as_array_mut().unwrap().push(row.into());
+    }
+    own_shift_layer["fingering"] = "traditional".into();
+    own_shift_layer["hold"] = serde_json::json!({ "main": [
+        "~ ~ ~ ~ ~  ~ ~ ~ ~ ~",
+        "mt alt ctl sft ~  ~ sft ctl alt mt ~",
+        "sft ~ ~ ~ ~  ~ ~ é ~ ~",
+        "~ ~ ~ ~"
+    ] });
+    let own_shift_layer = own_shift_layer.to_string();
+
+    for seed in 1..=2 {
+        for layout in [home_row_mods, &own_shift_layer] {
+            for shift in [Shift::Key, Shift::Hold("f"), Shift::OneShot("ralt")] {
+                assert_types_the_same(layout, shift, seed);
+            }
+        }
+    }
+}
+
+#[test]
+fn holds_and_one_shot_keys() {
+    let config = kanata(
+        r#"{
+            "name": "Holds",
+            "board": "ansi",
+            "layers": {
+                "main": ["a b &mgc é", "~ !sft d !@num"],
+                "num": ["1 * * 4", "* * * *"]
+            },
+            "hold": {
+                "main": ["x ~ y sft", "sft @num ß @num"],
+                "num": ["~ z ~ ~", "* * * ~"]
+            },
+            "magic": { "mgc": { "x": "b", "a": "d" } },
+            "combos": { "main": { "a b": "c" } },
+            "fingering": ["0 1 2 3", "0 1 2 3"]
+        }"#,
+    );
+    assert_eq!(config.lost, Vec::<String>::new());
+
+    let type_all =
+        |events: &[&[(&'static str, KeyValue)]]| simulate(&config.text, &events.concat());
+    let up = |key| [(key, KeyValue::Release)];
+
+    // Rules apply after a tap and after a character on a hold
+    assert_eq!(type_all(&[&tap("q"), &tap("e")]), "ad");
+    let held = type_all(&[&hold("q"), &up("q"), &tap("e")]);
+    assert!(held.trim_start_matches('x') == "b", "{held}");
+    assert!(type_all(&[&hold("d"), &up("d")]).starts_with('ß'));
+
+    // Different keys with a shift on their hold, one of which does nothing when tapped
+    assert_eq!(type_all(&[&hold("r"), &tap("q"), &up("r")]), "A");
+    assert_eq!(type_all(&[&hold("a"), &tap("r"), &up("a")]), "É");
+    assert_eq!(type_all(&[&tap("a"), &tap("q")]), "a");
+
+    // One-shot shift and layer, which also work while they're held or have another hold
+    assert_eq!(type_all(&[&tap("s"), &tap("q"), &tap("q")]), "Aa");
+    assert_eq!(type_all(&[&tap("f"), &tap("q"), &tap("q")]), "1a");
+    assert_eq!(
+        type_all(&[&hold("s"), &tap("q"), &tap("r"), &up("s"), &tap("q")]),
+        "14a"
+    );
+    assert_eq!(type_all(&[&tap("s"), &tap("r")]), "É");
+
+    // A transparent key with a hold of its own
+    assert_eq!(type_all(&[&hold("s"), &tap("w"), &up("s")]), "b");
+    let held = type_all(&[&hold("s"), &hold("w"), &up("w"), &up("s")]);
+    assert!(held.starts_with('z'), "{held}");
+
+    // A combo with a key that has a hold
+    let press = |key| [(key, KeyValue::Press)];
+    let chord = [press("q"), press("w"), up("q"), up("w")].concat();
+    assert_eq!(type_all(&[&chord]), "c");
+    assert_eq!(type_all(&[&tap("q"), &tap("w")]), "ab");
 }
 
 #[test]

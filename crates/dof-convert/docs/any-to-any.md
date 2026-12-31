@@ -146,7 +146,7 @@ layers. Rules are C code and can't be read, except those in a module from this w
 ## What a `.dof` can't hold
 
 A `.dof` gets what kanata, ZMK and QMK have in common, and nothing that only one of them has. Tap-hold and
-one-shot keys are missing now, and are in [their own spec](../../../docs/tap-hold.md).
+one-shot keys have [their own spec](../../../docs/tap-hold.md).
 
 These exist in several of the formats and stay out, so `X → Y` loses them even if both have them:
 
@@ -184,7 +184,7 @@ Both are too heavy for every push, so they get a workflow of their own.
 
 1. mana2 reader and ZMK writer, which gives akl.gg → ZMK.
 2. QMK writer, sharing the board matching.
-3. kanata reader. Needs tap-hold and one-shot keys in `.dof` first.
+3. kanata reader.
 4. ZMK reader, then QMK layers.
 
 ## To decide

@@ -178,6 +178,33 @@ impl Dof {
             .collect()
     }
 
+    /// Get what keys do while they're held, for each layer that specifies it. Use
+    /// [`hold`](Self::hold) to look up a specific key.
+    pub fn holds(&self) -> &BTreeMap<String, Layer> {
+        &self.0.hold
+    }
+
+    /// Get what a key does while it's held, if that's something else than when it's tapped.
+    ///
+    /// Holds from the main layer also work while shift is held, and for transparent keys on other
+    /// layers.
+    pub fn hold(&self, layer: &str, pos: impl Into<Pos>) -> Option<&Key> {
+        let pos = pos.into();
+
+        if layer == "main" || layer == "shift" {
+            let hold = self.holds().get("main")?.get_key(pos).ok()?;
+            return (!hold.is_empty()).then_some(hold);
+        }
+
+        // Without a hold of its own, a transparent key does everything that the main layer does
+        let holds = self.holds().get(layer).or_else(|| self.layer(layer))?;
+        match holds.get_key(pos).ok()? {
+            Key::Transparent => self.hold("main", pos),
+            hold if self.holds().contains_key(layer) && !hold.is_empty() => Some(hold),
+            _ => None,
+        }
+    }
+
     /// Get the [`Combos`] defined on this layout.
     pub fn combos(&self) -> &Combos {
         &self.0.combos
@@ -262,6 +289,8 @@ pub struct DofInternal {
     pub adaptive: Adaptive,
     /// The [`Dead`] keys of the layout.
     pub dead: Dead,
+    /// What keys do while they're held, for each layer that specifies it.
+    pub hold: BTreeMap<String, Layer>,
     /// The [`Combos`] on this layout.
     pub combos: Combos,
     /// The fingering of the keyboard, which specifies for each coordinate which finger is supposed
@@ -284,6 +313,7 @@ impl TryFrom<DofIntermediate> for DofInternal {
         inter.validate_layer_shapes(main_layer)?;
         inter.validate_adaptive(main_layer)?;
         inter.validate_dead(main_layer)?;
+        inter.validate_hold(main_layer)?;
 
         let explicit_fingering = inter.explicit_fingering(main_layer)?;
         let implicit_fingering = match inter.fingering.clone().unwrap_or_default() {
@@ -338,6 +368,7 @@ impl TryFrom<DofIntermediate> for DofInternal {
         let magic = inter.magic.unwrap_or_default();
         let adaptive = inter.adaptive.unwrap_or_default();
         let dead = inter.dead.unwrap_or_default();
+        let hold = inter.hold.unwrap_or_default();
 
         Ok(DofInternal {
             name: inter.name,
@@ -353,6 +384,7 @@ impl TryFrom<DofIntermediate> for DofInternal {
             magic,
             adaptive,
             dead,
+            hold,
             combos,
             fingering: explicit_fingering,
             fingering_name: implicit_fingering,
@@ -421,6 +453,11 @@ impl From<DofInternal> for DofIntermediate {
             true => None,
         };
 
+        let hold = match dof.hold.is_empty() {
+            false => Some(dof.hold),
+            true => None,
+        };
+
         let combos = dof.combos.into_parse_combos(&dof.layers);
 
         DofIntermediate {
@@ -436,6 +473,7 @@ impl From<DofInternal> for DofIntermediate {
             magic,
             adaptive,
             dead,
+            hold,
             combos,
             fingering,
         }
@@ -493,6 +531,19 @@ enum DofErrorInner {
     DeadKeyCircle(String),
     #[error("Label '{0}' is used for both a magic key and a dead key")]
     MagicAndDeadLabel(String),
+
+    #[error(
+        "Holds can't be on the shift layer, the ones on the main layer also work while shift is held"
+    )]
+    HoldOnShiftLayer,
+    #[error("Found holds for the layer '{0}', which doesn't exist")]
+    UnknownHoldLayer(String),
+    #[error("The shape of the holds on the layer '{0}' is not the same as the main layer")]
+    IncompatibleHoldShape(String),
+    #[error("Key '{1}' on the layer '{0}' can't be used on a hold")]
+    InvalidHold(String, String),
+    #[error("Can't move '{0}' along with its key, because it's on a hold that can't be swapped")]
+    HoldCantMove(String),
 
     #[error("Couldn't parse Finger from '{0}'")]
     FingerParseError(String),
@@ -921,6 +972,7 @@ pub struct DofIntermediate {
     pub magic: Option<Magic>,
     pub adaptive: Option<Adaptive>,
     pub dead: Option<Dead>,
+    pub hold: Option<BTreeMap<String, Layer>>,
     // pub alt_fingerings: Option<Vec<String>>,
     pub combos: Option<ParseCombos>,
     pub fingering: Option<ParsedFingering>,
@@ -950,14 +1002,25 @@ impl DofIntermediate {
     }
 
     /// Validation check to see if the layers the [`Key::Layer`](crate::dofinitions::Key::Layer)
-    /// keys point to layers that actually exist.
+    /// keys on the main layer, on holds and in one-shot keys point to layers that actually exist.
     pub fn validate_layer_keys(&self, main: &Layer) -> Result<()> {
-        let layers_dont_exist = main
+        let holds = self.hold.iter().flat_map(BTreeMap::values);
+        let layer_keys = main
             .keys()
+            .chain(holds.flat_map(Layer::keys))
+            .filter_map(Key::layer_label);
+        let one_shot = self
+            .layers
+            .values()
+            .flat_map(Layer::keys)
             .filter_map(|k| match k {
-                Key::Layer { label: n } if !self.layers.contains_key(n) => Some(n.clone()),
+                Key::OneShot(OneShot::Layer { label }) => Some(label.as_str()),
                 _ => None,
-            })
+            });
+        let layers_dont_exist = layer_keys
+            .chain(one_shot)
+            .filter(|label| !self.layers.contains_key(*label))
+            .map(String::from)
             .collect::<Vec<_>>();
 
         if layers_dont_exist.is_empty() {
@@ -1044,6 +1107,34 @@ impl DofIntermediate {
         Ok(())
     }
 
+    /// Validation check to see if the holds are on existing layers other than shift, have the same
+    /// shape as the main layer and only contain characters, special keys and layer keys.
+    pub fn validate_hold(&self, main: &Layer) -> Result<()> {
+        for (name, hold) in self.hold.iter().flatten() {
+            if name == "shift" {
+                return Err(DErr::HoldOnShiftLayer.into());
+            }
+            if !self.layers.contains_key(name) {
+                return Err(DErr::UnknownHoldLayer(name.clone()).into());
+            }
+            if hold.shape() != main.shape() {
+                return Err(DErr::IncompatibleHoldShape(name.clone()).into());
+            }
+
+            let is_valid = |key: &Key| match key {
+                Key::Empty | Key::Char(_) | Key::Layer { .. } => true,
+                Key::Special(special) => *special != SpecialKey::Repeat,
+                Key::Transparent => name != "main",
+                Key::Word(_) | Key::Magic { .. } | Key::OneShot(_) => false,
+            };
+            if let Some(key) = hold.keys().find(|key| !is_valid(key)) {
+                return Err(DErr::InvalidHold(name.clone(), key.to_string()).into());
+            }
+        }
+
+        Ok(())
+    }
+
     /// Validation check to see if the provided fingering has the same shape as the main layer.
     /// If left implicit (by leaving just a name of a fingering, like `traditional` or `angle`)
     /// will try to generate a fingering with the same shape as the main layer.
@@ -1098,6 +1189,7 @@ mod tests {
             magic: None,
             adaptive: None,
             dead: None,
+            hold: None,
         };
 
         let v = DofInternal::try_from(minimal_test);
@@ -1124,6 +1216,7 @@ mod tests {
             magic: None,
             adaptive: None,
             dead: None,
+            hold: None,
         };
 
         let dof_minimal = serde_json::from_str::<DofIntermediate>(minimal_json)
@@ -1246,6 +1339,7 @@ mod tests {
             magic: Default::default(),
             adaptive: Default::default(),
             dead: Default::default(),
+            hold: Default::default(),
             fingering: {
                 vec![
                     vec![LP, LR, LM, LI, LI, RI, RI, RM, RR, RP],
@@ -1388,6 +1482,7 @@ mod tests {
             magic: Default::default(),
             adaptive: Default::default(),
             dead: Default::default(),
+            hold: Default::default(),
             fingering: {
                 vec![
                     vec![LP, LR, LM, LI, LI, RI, RI, RM, RR, RP],
@@ -1433,6 +1528,7 @@ mod tests {
             magic: None,
             adaptive: None,
             dead: None,
+            hold: None,
         };
 
         let s = serde_json::to_string_pretty(&minimal_test).unwrap();
@@ -1798,6 +1894,7 @@ mod tests {
                     rk(1.25),
                 ],
             ])),
+            hold: None,
             combos: Some(ParseCombos(BTreeMap::from([
                 (
                     "main".to_string(),
@@ -2120,6 +2217,112 @@ mod tests {
         };
         assert_eq!(type_keys("guost"), "guest");
         assert_eq!(type_keys("quete"), "quote");
+    }
+
+    fn with_hold(hold: &str) -> std::result::Result<Dof, String> {
+        let json = format!(
+            r#"{{
+                "name": "Hold",
+                "board": "ansi",
+                "layers": {{ "main": ["a b c d !@nav"], "nav": ["1 * * * *"] }},
+                "hold": {hold},
+                "fingering": ["0 1 2 3 3"]
+            }}"#
+        );
+        serde_json::from_str(&json).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn hold() {
+        let dof = with_hold(r#"{ "main": ["sft ctl x ~ @nav"], "nav": ["~ * ~ esc *"] }"#).unwrap();
+        let holds = |dof: &Dof, layer| {
+            [0, 1, 2, 3, 4].map(|col| dof.hold(layer, (0, col)).map(Key::to_string))
+        };
+        let some = |key: &str| Some(key.to_string());
+
+        let main = [some("sft"), some("ctl"), some("x"), None, some("@nav")];
+        assert_eq!(holds(&dof, "main"), main);
+        assert_eq!(holds(&dof, "shift"), main);
+        assert_eq!(
+            holds(&dof, "nav"),
+            [None, some("ctl"), None, some("esc"), some("@nav")]
+        );
+        assert_eq!(dof.hold("main", (1, 0)), None);
+        assert_eq!(dof.hold("other", (0, 0)), None);
+
+        // Transparent keys do what the main layer does, and that includes their hold
+        let dof = with_hold(r#"{ "main": ["sft ctl x ~ @nav"] }"#).unwrap();
+        assert_eq!(
+            holds(&dof, "nav"),
+            [None, some("ctl"), some("x"), None, some("@nav")]
+        );
+
+        let dof = with_hold(r#"{ "nav": ["* * ~ esc *"] }"#).unwrap();
+        assert_eq!(holds(&dof, "main"), [None, None, None, None, None]);
+        assert_eq!(holds(&dof, "nav"), [None, None, None, some("esc"), None]);
+    }
+
+    #[test]
+    fn hold_round_trip() {
+        for hold in [
+            r#"{ "main": ["sft ctl x ~ @nav"], "nav": ["~ * ~ esc *"] }"#,
+            "{}",
+        ] {
+            let dof = with_hold(hold).unwrap();
+            let json = serde_json::to_string(&dof).unwrap();
+            assert_eq!(serde_json::from_str::<Dof>(&json).unwrap(), dof);
+            assert_eq!(json.contains("hold"), hold != "{}");
+        }
+    }
+
+    #[test]
+    fn invalid_hold() {
+        for (hold, error) in [
+            (r#"{ "shift": ["~ ~ ~ ~ ~"] }"#, DErr::HoldOnShiftLayer),
+            (
+                r#"{ "sym": ["~ ~ ~ ~ ~"] }"#,
+                DErr::UnknownHoldLayer("sym".into()),
+            ),
+            (
+                r#"{ "main": ["~ ~ ~ ~"] }"#,
+                DErr::IncompatibleHoldShape("main".into()),
+            ),
+            (
+                r#"{ "main": ["~ ~ ~ ~ @sym"] }"#,
+                DErr::LayersNotFound(vec!["sym".into()]),
+            ),
+        ] {
+            assert_eq!(with_hold(hold).unwrap_err(), error.to_string());
+        }
+        for key in ["*", "word", "rpt", "&mgc", "!sft"] {
+            let hold = format!(r#"{{ "main": ["~ {key} ~ ~ ~"] }}"#);
+            let error = DErr::InvalidHold("main".into(), key.into());
+            assert_eq!(with_hold(&hold).unwrap_err(), error.to_string());
+        }
+    }
+
+    #[test]
+    fn one_shot_layers_exist() {
+        let json = r#"{
+            "name": "One-shot",
+            "board": "ansi",
+            "layers": { "main": ["a !@nav"], "nav": ["1 !@sym"] },
+            "fingering": ["0 1"]
+        }"#;
+        assert_eq!(
+            serde_json::from_str::<Dof>(json).unwrap_err().to_string(),
+            DErr::LayersNotFound(vec!["sym".into()]).to_string()
+        );
+    }
+
+    #[test]
+    fn home_row_mods() {
+        let json = include_str!("../example_dofs/home_row_mods.dof");
+        let dof = serde_json::from_str::<Dof>(json).expect("couldn't parse home row mods");
+
+        assert_eq!(dof.hold("main", (1, 3)), Some(&"sft".into()));
+        assert_eq!(dof.hold("main", (3, 2)), Some(&"@num".into()));
+        assert!(dof.main_layer().keys().any(Key::is_one_shot));
     }
 
     #[test]

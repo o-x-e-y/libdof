@@ -3,7 +3,7 @@ use std::process::Command;
 use dof_convert::{Export, Format, export};
 use serde_json::{Value, json};
 
-const EXAMPLES: [(&str, &str); 7] = [
+const EXAMPLES: [(&str, &str); 9] = [
     ("opal", include_str!("../../../example_dofs/opal.dof")),
     ("buggy", include_str!("../../../example_dofs/buggy.dof")),
     ("maximal", include_str!("../../../example_dofs/maximal.dof")),
@@ -17,6 +17,11 @@ const EXAMPLES: [(&str, &str); 7] = [
     ),
     ("two_hands", TWO_HANDS),
     ("combos", COMBOS),
+    (
+        "home_row_mods",
+        include_str!("../../../example_dofs/home_row_mods.dof"),
+    ),
+    ("holds", HOLDS),
 ];
 
 const TWO_HANDS: &str = r#"{
@@ -33,6 +38,15 @@ const COMBOS: &str = r#"{
     "combos": { "main": { "é b": "ß", "c d": "tab" } },
     "adaptive": { "b": ["c d"] },
     "fingering": ["0 1 2 3 3", "0 1 2 3 3"]
+}"#;
+
+const HOLDS: &str = r#"{
+    "name": "Holds",
+    "board": "ansi",
+    "layers": { "main": ["a b &mgc rpt d", "e f g", "~ ~ spc !sft"] },
+    "hold": { "main": ["x @ é z b", "sft x spc", "~ ~ y ~"] },
+    "magic": { "mgc": { "x": "b" } },
+    "fingering": ["0 1 2 3 3", "0 1 2", "0 0 4 5"]
 }"#;
 
 fn mana2(dof: &str) -> Export {
@@ -87,6 +101,28 @@ fn swaps_combos_and_column_stagger() {
         json!([0.45, 0.15, 0.0, 0.15, 0.3])
     );
     assert_eq!(export.lost.len(), 2, "{:?}", export.lost);
+}
+
+#[test]
+fn only_characters_stay_on_a_hold() {
+    let export = mana2(HOLDS);
+    let file = json(&export.text);
+
+    // @ is on a hold, so it can't be the symbol for a key
+    assert_eq!(
+        file["layout"]["fingers"],
+        json!(["(a x) (b @) (* é) (# z) d", "e f g"])
+    );
+    assert_eq!(file["layout"]["thumbs"], json!(["space", ""]));
+    assert!(rules(&file).contains(&("é#", "éé")));
+    assert_eq!(
+        export.lost,
+        [
+            "these keys: !sft",
+            "what keys do while they're held: b sft spc x y",
+            "on akl.gg, keys with a character on a hold, because it leaves out the whole key"
+        ]
+    );
 }
 
 /// Loads the exports with mana2's own code, see tests/mana2.

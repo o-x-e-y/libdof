@@ -1,6 +1,6 @@
 # Tap-hold and one-shot keys
 
-Status: spec, nothing here is built.
+Status: built, except for what depends on others: ZMK and QMK, and the change in oxeylyzer.
 
 ## Goal
 
@@ -85,12 +85,13 @@ These can get in each other's way: a character on a hold can't move to a key tha
 
 - `Key::OneShot(OneShot)`, with `Shift`, `Ctrl`, `Alt`, `Meta` and `Layer { label }`. On the shift layer it
   becomes `*`, like special keys.
-- `Dof::hold(layer, pos) -> Option<&Key>`, which applies the rules for `*` and missing layers.
+- `Dof::hold(layer, pos) -> Option<&Key>`, which applies the rules for `*` and missing layers, and
+  `Dof::holds()` for the grids themselves.
 - A `hold` field on `DofInternal` and `DofIntermediate`.
 - Errors for an unknown layer, the wrong shape, `shift` in `hold`, and keys that aren't allowed on a hold.
   `@layer` has to exist, also in `hold` and behind a `!`.
-- **A bug that has to be fixed first:** words lose their `#` when they're written. `#@x` is saved as `@x`, which is a
-  layer key the next time it's loaded. `#!sft` would have the same problem.
+- A bug fix: words lost their `#` when they were written. `#@x` was saved as `@x`, which is a layer key the
+  next time it's loaded. `#!sft` would have had the same problem.
 - The same in `libdof-wasm`, and in the readme.
 
 A new kind of `Key` breaks code that matches on all of them, so this is 0.28.
@@ -103,6 +104,8 @@ A new kind of `Key` breaks code that matches on all of them, so this is 0.28.
 | ZMK | `hold-tap` with `tap-preferred` | `&sk` and `&sl` with `quick-release` |
 | QMK | `MT` and `LT` | `OSM` and `OSL` |
 | mana2 | `(tap hold)`, single characters only | lost, a one-shot shift becomes nothing |
+
+akl.gg uses the format of mana2, but leaves out keys with a hold completely. That's reported as lost.
 
 - Only time decides whether it's a hold. All three can do that, and a fast roll never becomes a hold.
 - Times are 200 ms for a hold and 1000 ms for one-shot. They're in one place in each file, so they're easy
@@ -137,7 +140,7 @@ those were left out of the 5,507.
 In kanata, a character on a hold, a layer on a hold, a one-shot layer and a one-shot shift with a layer on
 its hold were tried once each.
 
-Not tried yet: combos on keys with a hold, layers in ZMK and QMK, and real hardware.
+Combos on keys with a hold work in kanata too. Not tried yet: layers in ZMK and QMK, and real hardware.
 
 ## Tests
 
@@ -148,8 +151,8 @@ Not tried yet: combos on keys with a hold, layers in ZMK and QMK, and real hardw
 
 ## Order
 
-1. libdof, `libdof-wasm` and the readme, on a branch from `main`.
-2. The kanata and mana2 writers, which need the converter.
+1. libdof, `libdof-wasm` and the readme.
+2. The kanata and mana2 writers.
 3. The one line in oxeylyzer, when it moves to libdof 0.28.
 
 ZMK, QMK and the readers are part of [any-to-any](../crates/dof-convert/docs/any-to-any.md) and wait for that.

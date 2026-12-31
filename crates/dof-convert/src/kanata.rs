@@ -6,7 +6,7 @@ use std::fmt::Write;
 use kanata_parser::{cfg, keys::str_to_oscode};
 use libdof::{
     Dof, Keyboard,
-    dofinitions::{FormFactor, Key, SpecialKey},
+    dofinitions::{FormFactor, Key, OneShot, SpecialKey},
     interaction::Pos,
     keyboard::{PhysicalKey, PhysicalKeyboard},
 };
@@ -32,6 +32,14 @@ const ISO: [&str; 5] = [
 ];
 
 const COMBO_TIMEOUT_MS: u32 = 50;
+
+const TIMES: &str = "\
+;; How long a key has to be held to do something else, and how long a one-shot key waits, in ms.
+(defvar
+  hold-time 200
+  one-shot-time 1000)
+
+";
 
 /// How far back kanata can look.
 const MAX_HISTORY: usize = 8;
@@ -277,14 +285,18 @@ impl Exporter<'_> {
 
         let names = board.names.iter();
         let names = names.map(|row| row.iter().map(|k| k.to_string()).collect());
+        let uses = |text: &str| self.aliases.iter().any(|(_, action)| action.contains(text));
         let _ = write!(
             config,
-            ")\n\n(defsrc\n{})\n\n{layers}",
+            ")\n\n{}(defsrc\n{})\n\n{layers}",
+            if uses("-time ") { TIMES } else { "" },
             grid(&names.collect::<Vec<_>>())
         );
 
-        if !self.aliases.is_empty() {
+        if uses("(t! ") {
             config += TEMPLATES;
+        }
+        if !self.aliases.is_empty() {
             config += "(defalias\n";
             for (name, action) in &self.aliases {
                 let _ = writeln!(config, "  {name} {action}");
@@ -300,6 +312,7 @@ impl Exporter<'_> {
     }
 
     fn layer(&mut self, name: &str, board: &Board) -> String {
+        let dof = self.dof;
         let is_main = name == "main";
         let mut rows = board
             .names
@@ -310,23 +323,30 @@ impl Exporter<'_> {
             })
             .collect::<Vec<_>>();
 
-        let shift = self.dof.shift_layer();
-        for (y, row) in self.dof.layers()[name].rows().enumerate() {
+        for (y, row) in dof.layers()[name].rows().enumerate() {
             for (x, key) in row.iter().enumerate() {
+                let pos = Pos::new(y, x);
+                let hold = dof.hold(name, pos);
+
                 match board.position(y, x) {
                     // An empty spot on the main layer is usually a key the layout is not about
-                    _ if is_main && matches!(key, Key::Empty | Key::Transparent) => {}
-                    Some(position) if is_main && !key.is_char() => {
-                        let mut action = self.action(name, key);
-                        let shifted = shift.get_key(Pos::new(y, x)).unwrap_or(key);
-                        if !shifted.is_transparent() && shifted != key {
-                            action = self.alias(format!("shift-{y}-{x}"), |this| {
-                                this.with_shift(action, shifted)
-                            });
-                        }
-                        rows[position.0][position.1] = action;
+                    _ if is_main
+                        && hold.is_none()
+                        && matches!(key, Key::Empty | Key::Transparent) => {}
+                    // Transparent keys in kanata include the hold of the main layer
+                    Some((y, x)) if key.is_transparent() && hold == dof.hold("main", pos) => {
+                        rows[y][x] = "_".into();
                     }
-                    Some((y, x)) => rows[y][x] = self.action(name, key),
+                    Some(position) => {
+                        let tap = self.tap(name, pos, key);
+                        rows[position.0][position.1] = match hold {
+                            Some(hold) => self.alias(format!("hold-{name}-{y}-{x}"), |this| {
+                                let hold = this.held(hold);
+                                format!("(tap-hold $hold-time $hold-time {tap} {hold})")
+                            }),
+                            None => tap,
+                        };
+                    }
                     None => self
                         .lost
                         .push(format!("the {key} key, there is no room for it")),
@@ -335,6 +355,38 @@ impl Exporter<'_> {
         }
 
         grid(&rows)
+    }
+
+    /// What a key does when it's tapped, or always if it has no hold.
+    fn tap(&mut self, layer: &str, pos: Pos, key: &Key) -> String {
+        let dof = self.dof;
+
+        if layer != "main" {
+            return match dof.main_layer().get_key(pos) {
+                Ok(main) if key.is_transparent() => self.tap("main", pos, main),
+                _ => self.action(layer, key),
+            };
+        }
+
+        let action = match key {
+            Key::Transparent => return "XX".into(),
+            key => self.action(layer, key),
+        };
+        let shifted = dof.shift_layer().get_key(pos).unwrap_or(key);
+        if key.is_char() || shifted.is_transparent() || shifted == key {
+            return action;
+        }
+        self.alias(format!("shift-{}-{}", pos.row(), pos.col()), |this| {
+            this.with_shift(action, shifted)
+        })
+    }
+
+    fn held(&mut self, hold: &Key) -> String {
+        match hold {
+            // Rules don't change it, so it's not part of a swap
+            Key::Char(c) => self.typed(*c),
+            hold => self.action("main", hold),
+        }
     }
 
     fn chords(&mut self, layers: &[&String], board: &Board) -> String {
@@ -379,6 +431,16 @@ impl Exporter<'_> {
             Key::Layer { label } if label == "shift" => "lsft".into(),
             Key::Layer { label } => format!("(layer-while-held {label})"),
             Key::Magic { label } => self.magic(label),
+            Key::OneShot(one_shot) => {
+                let name = match one_shot {
+                    OneShot::Layer { label } => format!("one-shot-layer-{label}"),
+                    modifier => format!("one-shot-{}", modifier.held()),
+                };
+                self.alias(name, |this| {
+                    let held = this.action(layer, &one_shot.held());
+                    format!("(one-shot $one-shot-time {held})")
+                })
+            }
         }
     }
 

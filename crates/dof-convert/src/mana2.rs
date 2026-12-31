@@ -1,5 +1,7 @@
 //! The structs match the ones in mana2's core/load_layout.go.
 
+use std::collections::BTreeMap;
+
 use libdof::{
     Dof, Keyboard,
     dofinitions::{Finger, Key, SpecialKey},
@@ -71,11 +73,31 @@ const SKIP: &str = "skip";
 
 pub fn export(dof: &Dof) -> Result<Export, ExportError> {
     let main = dof.main_layer();
-    let chars = main
+    let mut chars = main
         .keys()
         .zip(dof.fingering().keys())
         .filter_map(|(key, finger)| key.char_output().map(|c| (c, *finger)))
         .collect::<Vec<_>>();
+
+    let mut holds = BTreeMap::new();
+    let mut lost_holds = Vec::new();
+    for key in dof.keys().iter().filter(|key| key.is_on_layer("main")) {
+        // mana2 only has holds for keys that are written as one character
+        let magic = |label| dof.magic().key(label).is_some();
+        let has_character = match key.output() {
+            Key::Char(_) | Key::Special(SpecialKey::Repeat) => true,
+            key => key.magic_label().is_some_and(magic),
+        };
+
+        match dof.hold("main", key.pos()) {
+            Some(&Key::Char(c)) if has_character && chars.iter().all(|(other, _)| *other != c) => {
+                chars.push((c, key.finger()));
+                holds.insert((key.row(), key.col()), c);
+            }
+            Some(hold) => lost_holds.push(hold.to_string()),
+            None => {}
+        }
+    }
     let mut symbols = SYMBOLS
         .into_iter()
         .filter(|s| chars.iter().all(|(c, _)| c != s));
@@ -89,10 +111,12 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
     let mut rows = Vec::new();
 
     let fingers = dof.fingering().rows();
-    for ((keys, fingers), board) in main.rows().zip(fingers).zip(dof.board().rows()) {
+    for (y, ((keys, fingers), board)) in
+        main.rows().zip(fingers).zip(dof.board().rows()).enumerate()
+    {
         let mut row = Vec::new();
 
-        for ((key, &finger), physical) in keys.iter().zip(fingers).zip(board) {
+        for (x, ((key, &finger), physical)) in keys.iter().zip(fingers).zip(board).enumerate() {
             let magic = key.magic_label().and_then(|label| dof.magic().key(label));
 
             let text = match key {
@@ -146,6 +170,11 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
                 }
             };
 
+            let text = match holds.get(&(y, x)) {
+                Some(hold) => format!("({text} {hold})"),
+                None => text,
+            };
+
             let is_thumb = finger.is_thumb();
             if is_thumb && text != SKIP {
                 thumbs[usize::from(finger.is_on_right_hand())].push(text.clone());
@@ -172,6 +201,20 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
         left_out.sort();
         left_out.dedup();
         lost.push(format!("these keys: {}", left_out.join(" ")));
+    }
+    if !lost_holds.is_empty() {
+        lost_holds.sort();
+        lost_holds.dedup();
+        lost.push(format!(
+            "what keys do while they're held: {}",
+            lost_holds.join(" ")
+        ));
+    }
+    if !holds.is_empty() {
+        lost.push(
+            "on akl.gg, keys with a character on a hold, because it leaves out the whole key"
+                .into(),
+        );
     }
     if rows.len() > 4 {
         lost.push("akl.gg can't open this file, because it has more than 4 rows".into());

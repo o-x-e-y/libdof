@@ -191,6 +191,46 @@ pub enum SpecialKey {
     Del,
 }
 
+/// What a one-shot key holds for the next key press.
+#[allow(missing_docs)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OneShot {
+    Shift,
+    Ctrl,
+    Alt,
+    Meta,
+    Layer {
+        /// Label of the layer.
+        label: String,
+    },
+}
+
+impl OneShot {
+    /// Get the key that does the same for as long as it's held.
+    pub fn held(&self) -> Key {
+        match self {
+            Self::Shift => Key::Special(SpecialKey::Shift),
+            Self::Ctrl => Key::Special(SpecialKey::Ctrl),
+            Self::Alt => Key::Special(SpecialKey::Alt),
+            Self::Meta => Key::Special(SpecialKey::Meta),
+            Self::Layer { label } => Key::Layer {
+                label: label.clone(),
+            },
+        }
+    }
+
+    fn new(held: Key) -> Option<Self> {
+        match held {
+            Key::Special(SpecialKey::Shift) => Some(Self::Shift),
+            Key::Special(SpecialKey::Ctrl) => Some(Self::Ctrl),
+            Key::Special(SpecialKey::Alt) => Some(Self::Alt),
+            Key::Special(SpecialKey::Meta) => Some(Self::Meta),
+            Key::Layer { label } => Some(Self::Layer { label }),
+            _ => None,
+        }
+    }
+}
+
 /// Covers all keys commonly found on a keyboard. Implements `ToString` and `FromStr`, where the latter has
 /// some rules about how it works:
 /// * if the length is 0, output `Key::Empty`,
@@ -206,6 +246,7 @@ pub enum SpecialKey {
 ///     - `Key::Special` based on their names in the readme. You can also check the `FromStr`
 ///       implementation itself,
 ///     - `Key::Layer` if it leads with an `@`.
+///     - `Key::OneShot` if it leads with a `!`, followed by shift, ctrl, alt, meta or a layer key,
 ///     - `Key::Word` with its first character removed if it starts with `#`, `\\#` or`\\@`,
 ///     - `Key::Word` otherwise.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -231,10 +272,13 @@ pub enum Key {
         /// Label of a magic key or a dead key.
         label: String,
     },
+    /// Holds a modifier or layer until the next key is pressed.
+    OneShot(OneShot),
 }
 
 impl Key {
-    /// Turns lowercase characters into their qwerty shift output, and turns `Special`` keys `Transparent`.
+    /// Turns lowercase characters into their qwerty shift output, and turns `Special` and `OneShot` keys
+    /// `Transparent`.
     pub fn shifted(&self) -> Self {
         use Key::*;
 
@@ -271,7 +315,7 @@ impl Key {
                     }
                 }
             },
-            Special(_) => Transparent,
+            Special(_) | OneShot(_) => Transparent,
             k => k.clone(),
         }
     }
@@ -310,6 +354,12 @@ impl Key {
     /// name of a particular magic key or dead key on the layout
     pub const fn is_magic(&self) -> bool {
         matches!(self, Key::Magic { label: _ })
+    }
+
+    /// Check if the key is of type [`Key::OneShot`](crate::dofinitions::Key::OneShot), which holds a
+    /// modifier or layer until the next key is pressed.
+    pub const fn is_one_shot(&self) -> bool {
+        matches!(self, Key::OneShot(_))
     }
 
     /// Get the output if the key is of type [`Key::Char`](crate::dofinitions::Key::Char).
@@ -378,6 +428,7 @@ impl Display for Key {
             },
             Layer { label } => format!("@{label}"),
             Magic { label } => format!("&{label}"),
+            OneShot(one_shot) => format!("!{}", one_shot.held()),
         };
 
         write!(f, "{s}")
@@ -412,6 +463,13 @@ where
                 "\t" => Special(Tab),
                 _ => Char(s.chars().next().unwrap()),
             },
+            _ if let Some(one_shot) = s
+                .strip_prefix('!')
+                .map(Key::from)
+                .and_then(self::OneShot::new) =>
+            {
+                OneShot(one_shot)
+            }
             _ => match s.to_lowercase().as_str() {
                 "\\~" => Char('~'),
                 "\\*" => Char('*'),
@@ -644,6 +702,30 @@ mod tests {
         let keys = "`1234567890-=".chars().map(|c| Key::Char(c).shifted());
         let shifted = "~!@#$%^&*()_+".chars().map(Key::Char);
         assert!(keys.eq(shifted));
+    }
+
+    #[test]
+    fn one_shot_keys() {
+        let layer = OneShot::Layer {
+            label: "nav".into(),
+        };
+        for (s, one_shot, written) in [
+            ("!sft", OneShot::Shift, "!sft"),
+            ("!Shift", OneShot::Shift, "!sft"),
+            ("!ctrl", OneShot::Ctrl, "!ctl"),
+            ("!alt", OneShot::Alt, "!alt"),
+            ("!super", OneShot::Meta, "!mt"),
+            ("!@nav", layer, "!@nav"),
+        ] {
+            assert_eq!(Key::from(s), Key::OneShot(one_shot));
+            assert_eq!(Key::from(s).to_string(), written);
+            assert_eq!(Key::from(s).shifted(), Key::Transparent);
+        }
+
+        assert_eq!(Key::from("!"), Key::Char('!'));
+        for word in ["!=", "!!", "!a", "!@", "!esc", "!rpt", "!word", "!!sft"] {
+            assert_eq!(Key::from(word), Key::Word(word.into()));
+        }
     }
 
     #[test]

@@ -32,7 +32,8 @@ assert!(result.lost.is_empty());
 - Duplicate keys and repeat keys become magic keys, because mana2 doesn't have them. If a letter has a
   key on both hands, the second one is used after letters on the other hand.
 - A space key is added on the right thumb if the layout doesn't have one.
-- Layers, dead keys and keys that don't type a character are left out.
+- A character on a hold becomes `(tap hold)`. akl.gg leaves out keys like that completely.
+- Layers, dead keys, and keys and holds that don't type a character are left out.
 
 ## kanata
 
@@ -40,6 +41,8 @@ assert!(result.lost.is_empty());
 - Layouts on boards other than ANSI and ISO are put on the letter keys of an ANSI keyboard.
 - Empty spots on the main layer keep what's on the keyboard there.
 - Dead keys are left out.
+- Only time decides whether a key is held, so fast rolls don't become a hold. How long that takes and how
+  long one-shot keys wait is at the top of the file. Holding a key right after tapping it repeats the tap.
 - Characters that aren't on a US keyboard use kanata's `unicode`, which doesn't work in every
   application, and on Wayland maybe not at all.
 - If two keys type the same character, the second one does nothing while the first is still down.

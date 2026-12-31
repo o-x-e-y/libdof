@@ -151,6 +151,10 @@ impl Dof {
 
     /// Swaps two keys on a layout, provided the `KeyPos`es provided are valid. Useful for what it does,
     /// but using this where performance is even remotely important is _strongly discouraged_.
+    ///
+    /// A character on a hold moves along with its key, and everything else on a hold stays in place.
+    /// This returns an error if the character can't move, because there is something else on the
+    /// other hold or because the other key is on a different layer.
     pub fn swap(&mut self, keypos1: impl Into<KeyPos>, keypos2: impl Into<KeyPos>) -> Result<()> {
         let KeyPos {
             layer: layer_name1,
@@ -161,6 +165,17 @@ impl Dof {
             layer: layer_name2,
             pos: pos2,
         } = keypos2.into();
+
+        let hold = |layer, pos| self.0.hold.get(layer)?.get_key(pos).ok().cloned();
+        let hold1 = hold(&layer_name1, pos1).unwrap_or_default();
+        let hold2 = hold(&layer_name2, pos2).unwrap_or_default();
+        let can_move = |hold: &Key| hold.is_char() || hold.is_empty();
+
+        let moves_hold = hold1.is_char() || hold2.is_char();
+        if moves_hold && !(layer_name1 == layer_name2 && can_move(&hold1) && can_move(&hold2)) {
+            let hold = if hold1.is_char() { hold1 } else { hold2 };
+            return Err(DE::HoldCantMove(hold.to_string()).into());
+        }
 
         if layer_name1 == layer_name2 {
             if pos1 == pos2 {
@@ -178,6 +193,11 @@ impl Dof {
 
             layer.set_key(pos1, key2)?;
             layer.set_key(pos2, key1)?;
+
+            if moves_hold && let Some(hold) = self.0.hold.get_mut(&layer_name1) {
+                hold.set_key(pos1, hold2)?;
+                hold.set_key(pos2, hold1)?;
+            }
         } else {
             let mut layer1 = self
                 .0
@@ -287,5 +307,42 @@ mod tests {
             .expect("couldn't swap because");
 
         assert_eq!(minimal_json, minimal_clone);
+    }
+
+    #[test]
+    fn swap_moves_characters_on_a_hold() {
+        let dof = serde_json::from_str::<Dof>(
+            r#"{
+                "name": "Hold",
+                "board": "ansi",
+                "layers": { "main": ["a b c d"], "nav": ["1 2 3 4"] },
+                "hold": { "main": ["x ~ sft ctl"] },
+                "fingering": ["0 1 2 3"]
+            }"#,
+        )
+        .expect("couldn't parse json");
+
+        let row = |keys: &str| Layer::from(vec![keys.split(' ').map(Key::from).collect()]);
+        let ok = |main: &str, hold: &str| Ok((row(main), row(hold)));
+        let swapped = |col1, col2| {
+            let mut dof = dof.clone();
+            dof.swap(("main", (0, col1)), ("main", (0, col2)))
+                .map(|_| (dof.main_layer().clone(), dof.holds()["main"].clone()))
+        };
+
+        assert_eq!(swapped(0, 1), ok("b a c d", "~ x sft ctl"));
+        assert_eq!(swapped(1, 0), ok("b a c d", "~ x sft ctl"));
+        assert_eq!(swapped(2, 3), ok("a b d c", "x ~ sft ctl"));
+        assert_eq!(swapped(1, 2), ok("a c b d", "x ~ sft ctl"));
+        assert_eq!(swapped(0, 0), ok("a b c d", "x ~ sft ctl"));
+        assert_eq!(swapped(0, 2), Err(DE::HoldCantMove("x".into()).into()));
+
+        let mut other_layer = dof.clone();
+        assert_eq!(
+            other_layer.swap(("nav", (0, 1)), ("main", (0, 0))),
+            Err(DE::HoldCantMove("x".into()).into())
+        );
+        assert_eq!(other_layer, dof);
+        assert!(other_layer.swap(("nav", (0, 1)), ("main", (0, 1))).is_ok());
     }
 }
