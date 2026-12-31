@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/libdof-wasm"]
+members = [".", "crates/dof-convert", "crates/libdof-wasm"]
 resolver = "2"
 
 [package]

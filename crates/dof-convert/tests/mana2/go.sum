@@ -1,0 +1,4 @@
+codeberg.org/zakkkk/mana2 v0.0.0-20261224042230-56ea8bd96bc3 h1:48MyhUDSSxRd98I3J57DXcNWzo1dAP30jxbKJMAP0YA=
+codeberg.org/zakkkk/mana2 v0.0.0-20261224042230-56ea8bd96bc3/go.mod h1:WmF9edc9M0+tC9HPa7kioXZtb3N3HKsQ7A95padhpOQ=
+github.com/tidwall/jsonc v0.3.3 h1:RVQqL3xFfDkKKXIDsrBiVQiEpBtxoKbmMXONb2H/y2w=
+github.com/tidwall/jsonc v0.3.3/go.mod h1:dw+3CIxqHi+t8eFSpzzMlcVYxKp08UP5CD8/uSFCyJE=
