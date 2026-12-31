@@ -14,8 +14,8 @@ cargo run -p dof-convert -- layout.jsonc layout.dof
 ```
 
 The formats follow from the file names. For files with another extension, use `--from` and `--to` with
-the name of the format. An existing output file is only replaced with `-f` or `--force`. No format supports everything that another one has, so what's missing from the
-result is listed on stderr.
+the name of the format. An existing output file is only replaced with `-f` or `--force`. No format
+supports everything that another one has, so what's missing from the result is listed on stderr.
 
 As a library:
 
