@@ -559,7 +559,7 @@ enum DofErrorInner {
     #[error("the provided layer name '{0}' is invalid")]
     LayerDoesntExist(String),
     #[error("the given position ({0}, {1}) is not available on the keyboard")]
-    InvalidPosition(u8, u8),
+    InvalidPosition(usize, usize),
 
     #[error("{0}")]
     Infallible(#[from] std::convert::Infallible),
@@ -738,7 +738,10 @@ keyboard_conv!(Finger, FingeringStrAsRow);
 /// explicit through providing a list of fingerings for each key, or implicit, by providing a name.
 #[serde_as]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "expected the name of a fingering like `angle`, or rows with a finger like `LP` or `0` for each key"
+)]
 pub enum ParsedFingering {
     /// Covers the case where fingering is specified explicitly for each key
     Explicit(Fingering),
@@ -2402,6 +2405,29 @@ mod tests {
             serde_json::from_str::<Dof>(json).unwrap_err().to_string(),
             DErr::LayersNotFound(vec!["sym".into()]).to_string()
         );
+    }
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        let error = |board: &str, fingering: &str| {
+            let json = format!(
+                r#"{{
+                    "name": "Error",
+                    "board": {board},
+                    "layers": {{ "main": ["a"] }}
+                    {fingering}
+                }}"#
+            );
+            serde_json::from_str::<Dof>(&json).unwrap_err().to_string()
+        };
+
+        let moonlander = DErr::UnknownKeyboardType(FormFactor::Custom("moonlander".into()));
+        assert_eq!(error(r#""moonlander""#, ""), moonlander.to_string());
+        for board in [r#"["k x"]"#, r#"[["1"]]"#] {
+            assert!(error(board, "").contains("expected the name of a board"));
+        }
+        let finger = error(r#""ansi""#, r#", "fingering": ["LQ"]"#);
+        assert!(finger.contains("a finger like"), "{finger}");
     }
 
     #[test]

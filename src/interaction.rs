@@ -92,9 +92,9 @@ impl Layer {
         let key = self
             .0
             .get(pos.row)
-            .ok_or(DE::InvalidPosition(pos.row as u8, pos.col as u8))?
+            .ok_or(DE::InvalidPosition(pos.row, pos.col))?
             .get(pos.col)
-            .ok_or(DE::InvalidPosition(pos.row as u8, pos.col as u8))?;
+            .ok_or(DE::InvalidPosition(pos.row, pos.col))?;
 
         Ok(key)
     }
@@ -104,9 +104,9 @@ impl Layer {
         let key = self
             .0
             .get_mut(pos.row)
-            .ok_or(DE::InvalidPosition(pos.row as u8, pos.col as u8))?
+            .ok_or(DE::InvalidPosition(pos.row, pos.col))?
             .get_mut(pos.col)
-            .ok_or(DE::InvalidPosition(pos.row as u8, pos.col as u8))?;
+            .ok_or(DE::InvalidPosition(pos.row, pos.col))?;
 
         Ok(key)
     }
@@ -319,6 +319,13 @@ mod tests {
             assert!(swapped.swap(key1, key2).is_err());
             assert_eq!(swapped, dof);
         }
+    }
+
+    #[test]
+    fn invalid_position_is_in_the_error() {
+        let dof = serde_json::from_str::<Dof>(MINIMAL).expect("couldn't parse json");
+        let error = dof.main_layer().get_key(Pos::new(256, 1)).unwrap_err();
+        assert!(error.to_string().contains("(256, 1)"), "{error}");
     }
 
     #[test]

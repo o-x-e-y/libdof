@@ -407,7 +407,10 @@ impl From<PhysicalKeyboard> for ParseKeyboard {
 /// to when converting to `Dof`.
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "expected the name of a board like `ansi`, rows like `k 2k 1 k`, or rows with a position like `1 2.5` for each key"
+)]
 pub enum ParseKeyboard {
     /// * `Named`: a [`KeyboardType`](crate::KeyboardType) name. If a custom name is provided,
     /// the `Dof` can likely not be parsed.

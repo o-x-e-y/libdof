@@ -630,6 +630,9 @@ impl FormFactor {
                 vec![LT, LT, LT, RT, RT, RT],
             ]
             .into(),
+            (FormFactor::Custom(_), _) => {
+                return Err(DofErrorInner::UnknownKeyboardType(self.clone()).into());
+            }
             (board, &f) => {
                 return Err(DofErrorInner::UnsupportedKeyboardFingeringCombo(
                     board.clone(),
