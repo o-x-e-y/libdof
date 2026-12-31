@@ -88,6 +88,8 @@ assert!(result.lost.is_empty());
 - If two keys type the same character, the second one does nothing while the first is still down.
 - A repeat key presses the last key again without shift, so after `!` it types `1`. After a character that
   isn't on a US keyboard it does nothing.
+- Rules after a symbol that needs shift, like `<`, also apply after `,` if shift was pressed and released
+  without typing anything just before it.
 - Words are typed in capitals while shift is held, unless there's something else on the shift layer.
 - The same keys can only be used for one combo, also on different layers. The main layer goes first.
 

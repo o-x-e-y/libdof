@@ -58,7 +58,7 @@ impl Dof {
         &self.0.authors
     }
 
-    /// Get the [`FormFactor`] of the layout.
+    /// Get the physical key for each key of the layout.
     pub const fn board(&self) -> &PhysicalKeyboard {
         &self.0.board
     }
