@@ -444,6 +444,21 @@ fn keys_do_not_share_a_magic_key() {
 }
 
 #[test]
+fn enter_and_tab_in_text() {
+    let result = zmk(r#"{
+            "name": "Whitespace",
+            "board": "ansi",
+            "layers": { "main": ["a b &mgc"] },
+            "magic": { "mgc": { "a": "\n", "b": "x\t", "\n": "b" } },
+            "fingering": ["0 1 2"]
+        }"#)
+    .text;
+    assert!(result.contains("bindings = <&kp RET>"), "{result}");
+    assert!(result.contains("&kp X &kp TAB"), "{result}");
+    assert!(result.contains("trigger-keys = <RET>"), "{result}");
+}
+
+#[test]
 fn says_what_is_lost() {
     let lost = zmk(r#"{
         "name": "Too much",

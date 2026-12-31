@@ -175,6 +175,8 @@ fn layers(dof: &Dof) -> Vec<&str> {
 fn key_name(key: char) -> String {
     let name = match key {
         ' ' => "SPACE",
+        '\n' => "RET",
+        '\t' => "TAB",
         '-' => "MINUS",
         '=' => "EQUAL",
         '[' => "LBKT",

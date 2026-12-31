@@ -98,7 +98,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
 
 /// The key that types a character on a US keyboard, and whether that needs shift.
 pub(crate) fn us_key(c: char) -> Option<(char, bool)> {
-    if c == ' ' {
+    if matches!(c, ' ' | '\n' | '\t') {
         return Some((c, false));
     }
 
@@ -129,6 +129,8 @@ fn any(mut checks: Vec<String>) -> Option<String> {
 fn key_name(key: char) -> String {
     match key {
         ' ' => "spc".into(),
+        '\n' => "ret".into(),
+        '\t' => "tab".into(),
         key => key.into(),
     }
 }
@@ -500,6 +502,9 @@ impl Exporter<'_> {
     }
 
     fn type_text(&mut self, text: &str) -> String {
+        if text.is_empty() {
+            return "XX".into();
+        }
         let keys = text.chars().flat_map(|c| self.keys(c));
         format!(
             "(macro {})",

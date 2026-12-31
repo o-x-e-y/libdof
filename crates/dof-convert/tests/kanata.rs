@@ -478,6 +478,24 @@ fn labels_with_symbols() {
 }
 
 #[test]
+fn rules_with_enter_tab_and_nothing() {
+    let config = kanata(
+        r#"{
+            "name": "Whitespace",
+            "board": "ansi",
+            "layers": { "main": ["a b c d &mgc ret"] },
+            "magic": { "mgc": { "a": "\n", "b": "\tx\n", "c": "", "d": " y", "\n": "z" } },
+            "fingering": ["0 1 2 3 4 5"]
+        }"#,
+    );
+    assert_eq!(config.lost, Vec::<String>::new());
+    assert_eq!(
+        type_keys(&config.text, "q t w t e t r t y t"),
+        "a\nb\tx\ncd y\nz"
+    );
+}
+
+#[test]
 fn shift_works_for_words_and_accents() {
     let config = kanata(
         r#"{
