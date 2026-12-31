@@ -718,6 +718,8 @@ impl Exporter<'_> {
         let mut rules = Vec::new();
         for (lead, output) in magic.rules() {
             let output = match single(output) {
+                // This could be the same magic key again, and that never ends
+                Some(c) if self.own_shift(c).is_some_and(Key::is_magic) => self.type_char(c),
                 Some(c) => self.typed(&name, c),
                 None => self.type_text(output),
             };

@@ -444,6 +444,21 @@ fn keys_do_not_share_a_magic_key() {
 }
 
 #[test]
+fn magic_key_on_shift_types_the_key_below_it() {
+    let result = zmk(r#"{
+            "name": "Shift",
+            "board": "ansi",
+            "layers": { "main": ["a b"], "shift": ["&mgc B"] },
+            "magic": { "mgc": { "b": "a" } },
+            "fingering": ["0 1"]
+        }"#)
+    .text;
+    assert_eq!(main_layer(&result), ["key_a", "kp B"]);
+    assert!(behavior(&result, "key_a").contains("<&kp A>, <&magic_mgc>"));
+    assert!(behavior(&result, "magic_mgc").contains("bindings = <&kp A>"));
+}
+
+#[test]
 fn enter_and_tab_in_text() {
     let result = zmk(r#"{
             "name": "Whitespace",
