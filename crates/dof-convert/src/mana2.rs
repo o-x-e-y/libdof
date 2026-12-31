@@ -1,5 +1,7 @@
 //! The structs match the ones in mana2's core/load_layout.go.
 
+mod import;
+
 use std::collections::BTreeMap;
 
 use libdof::{
@@ -7,51 +9,84 @@ use libdof::{
     dofinitions::{Finger, Key, SpecialKey},
     keyboard::PhysicalKey,
 };
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
+
+pub use import::import;
 
 use crate::{Export, ExportError};
 
 /// Characters to use for keys that don't have one of their own.
 const SYMBOLS: [char; 12] = ['*', '@', '#', '$', '★', '☆', '✦', '✧', '◆', '◇', '●', '○'];
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct LayoutFile {
     layout: Keys,
+    #[serde(default, deserialize_with = "or_default")]
     fingermap: Vec<String>,
+    #[serde(default, deserialize_with = "or_default")]
     board: Board,
+    #[serde(default, deserialize_with = "or_default")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     combos: Vec<Combo>,
+    #[serde(default, deserialize_with = "or_default", skip_serializing)]
+    layers: Vec<Layer>,
+    #[serde(default, deserialize_with = "or_default")]
     magic: Magic,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Keys {
+    #[serde(default, deserialize_with = "or_default")]
     fingers: Vec<String>,
-    thumbs: [String; 2],
+    #[serde(default, deserialize_with = "or_default")]
+    thumbs: Vec<String>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 struct Board {
+    #[serde(deserialize_with = "or_default")]
     is_row_staggered: bool,
+    #[serde(deserialize_with = "or_default", skip_serializing)]
+    mirror_left_row_stagger: bool,
+    #[serde(deserialize_with = "or_default", skip_serializing)]
+    split_angle: f64,
+    #[serde(deserialize_with = "or_default")]
     row_or_column_stagger: Vec<f64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Combo {
+    #[serde(default, deserialize_with = "or_default")]
     inputs: Vec<String>,
     output: String,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize)]
+struct Layer {
+    name: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 struct Magic {
+    #[serde(deserialize_with = "or_default", skip_serializing)]
+    magic_keys: Vec<String>,
+    #[serde(deserialize_with = "or_default")]
     rules: Vec<Rule>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Rule {
     inputs: String,
     output: String,
+}
+
+/// Go reads `null` as an empty value, and mana2 writes it for empty lists.
+fn or_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
 impl Rule {
@@ -274,7 +309,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
     let file = LayoutFile {
         layout: Keys {
             fingers: rows.iter().map(|r| join(r, |c| c.text.clone())).collect(),
-            thumbs: thumbs.map(|keys| keys.join(" ")),
+            thumbs: thumbs.map(|keys| keys.join(" ")).into(),
         },
         fingermap: rows
             .iter()
@@ -282,7 +317,11 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
             .collect(),
         board: board(&rows, &mut lost),
         combos,
-        magic: Magic { rules },
+        layers: Vec::new(),
+        magic: Magic {
+            magic_keys: Vec::new(),
+            rules,
+        },
     };
 
     let json = serde_json::to_string_pretty(&file).expect("the keys are all strings");
@@ -333,5 +372,6 @@ fn board(rows: &[Vec<Cell>], lost: &mut Vec<String>) -> Board {
     Board {
         is_row_staggered,
         row_or_column_stagger,
+        ..Board::default()
     }
 }

@@ -6,7 +6,7 @@ mod mana2;
 
 use std::str::FromStr;
 
-use libdof::Dof;
+use libdof::{Dof, DofError};
 use thiserror::Error;
 
 /// A format that a [`Dof`] can be converted to.
@@ -60,6 +60,49 @@ pub struct Export {
     pub lost: Vec<String>,
 }
 
+/// A layout that was read from another format.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    /// The layout. Its name is empty, because the name of a layout is not in the file.
+    pub dof: Dof,
+    /// Descriptions of what's in the file but not on the layout.
+    pub lost: Vec<String>,
+}
+
+/// Reasons a file can't be read.
+#[derive(Debug, Error)]
+#[allow(missing_docs)]
+pub enum ImportError {
+    #[error("{0} files can't be read yet, only written")]
+    NotReadable(&'static str),
+    #[error("this is not a layout for mana2 or akl.gg: {0}")]
+    InvalidJson(#[from] serde_json::Error),
+    #[error(
+        "can't read the key '{key}' in {place}, it has to be one character, space, skip or repeat"
+    )]
+    InvalidKey { place: String, key: String },
+    #[error("can't read the key '{group}' in {place}, it has to look like (tap hold)")]
+    InvalidGroup { place: String, group: String },
+    #[error(
+        "'{finger}' in {place} of the fingermap is not a finger, expected a number from 0 to 9"
+    )]
+    InvalidFinger { place: String, finger: String },
+    #[error("{place} has {keys} keys, but {fingers} fingers in the fingermap")]
+    NotEnoughFingers {
+        place: String,
+        keys: usize,
+        fingers: usize,
+    },
+    #[error(
+        "rowOrColumnStagger needs a number for every {line} of the layout, but there are only {offsets}"
+    )]
+    NotEnoughStagger { line: &'static str, offsets: usize },
+    #[error("the layout has no keys that type a character")]
+    NoKeys,
+    #[error(transparent)]
+    InvalidDof(#[from] DofError),
+}
+
 /// Reasons a layout can't be converted.
 #[derive(Debug, Error)]
 #[allow(missing_docs)]
@@ -72,6 +115,14 @@ pub enum ExportError {
     NoSymbolLeft,
     #[error("kanata doesn't accept the generated config: {0}")]
     InvalidKanata(String),
+}
+
+/// Read a layout from the text of a file in another format.
+pub fn import(text: &str, format: Format) -> Result<Import, ImportError> {
+    match format {
+        Format::Mana2 => mana2::import(text),
+        Format::Kanata => Err(ImportError::NotReadable(format.name())),
+    }
 }
 
 /// Convert a layout to another format.

@@ -1,9 +1,14 @@
-use std::process::Command;
+use std::{collections::BTreeSet, process::Command};
 
-use dof_convert::{Export, Format, export};
+use dof_convert::{Export, Format, Import, export, import};
+use libdof::{
+    Dof, Keyboard,
+    dofinitions::{FormFactor, Key, SpecialKey},
+    interaction::Pos,
+};
 use serde_json::{Value, json};
 
-const EXAMPLES: [(&str, &str); 10] = [
+const EXAMPLES: [(&str, &str); 11] = [
     ("opal", include_str!("../../../example_dofs/opal.dof")),
     ("buggy", include_str!("../../../example_dofs/buggy.dof")),
     ("maximal", include_str!("../../../example_dofs/maximal.dof")),
@@ -23,6 +28,7 @@ const EXAMPLES: [(&str, &str); 10] = [
     ),
     ("holds", HOLDS),
     ("two_spaces", TWO_SPACES),
+    ("rotation", ROTATION),
 ];
 
 const TWO_SPACES: &str = r#"{
@@ -30,6 +36,15 @@ const TWO_SPACES: &str = r#"{
     "board": "ansi",
     "layers": { "main": ["a b spc", "c", "~ ~ ~ spc"] },
     "fingering": ["0 1 3", "0", "0 0 4 5"]
+}"#;
+
+const ROTATION: &str = r#"{
+    "name": "Rotation",
+    "board": "iso",
+    "layers": { "main": ["a b c \\* @", "d e f &one &two", "( ) < \\~ > g", "~ ~ spc"] },
+    "magic": { "one": { "a": "b", "qu": "ick", "*": "a" }, "two": { "a": "a", "b": "b" } },
+    "adaptive": { "a": ["b c \\*", "d e"], "da": ["@ f"] },
+    "fingering": ["0 1 2 3 3", "0 1 2 3 3", "0 1 2 3 3 3", "4 4 4"]
 }"#;
 
 const TWO_HANDS: &str = r#"{
@@ -143,23 +158,348 @@ fn only_one_space_key_is_written() {
     assert_eq!(export.lost.len(), 1, "{:?}", export.lost);
 }
 
-/// Loads the exports with mana2's own code, see tests/mana2.
-#[test]
-#[ignore = "needs go"]
-fn mana2_can_load_exports() {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let paths = EXAMPLES.map(|(name, dof)| {
-        let path = dir.join(name).with_extension("jsonc");
-        std::fs::write(&path, mana2(dof).text).unwrap();
-        path
-    });
+fn read(text: &str) -> Import {
+    import(text, Format::Mana2).unwrap_or_else(|e| panic!("{e}\n{text}"))
+}
 
+/// A layout with three rows on an ortho board, and space on the left thumb.
+fn file(fingers: [&str; 3], rules: &[(&str, &str)]) -> String {
+    let rules = rules
+        .iter()
+        .map(|(inputs, output)| json!({ "inputs": inputs, "output": output }))
+        .collect::<Vec<_>>();
+    json!({
+        "layout": { "fingers": fingers, "thumbs": ["space"] },
+        "fingermap": ["0 1 2 3 3 6 6 7 8 9", "0 1 2 3 3 6 6 7 8 9", "0 1 2 3 3 6 6 7 8 9"],
+        "board": { "isRowStaggered": true, "rowOrColumnStagger": [0, 0, 0] },
+        "magic": { "rules": rules }
+    })
+    .to_string()
+}
+
+fn main_layer(dof: &Dof) -> Vec<String> {
+    let rows = dof.main_layer().rows();
+    rows.map(|row| row.iter().map(Key::to_string).collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+/// What each key of a finger types after each lead. Keys that mana2 doesn't have are left out.
+fn typing(dof: &Dof, leads: &BTreeSet<String>) -> Vec<(u8, Vec<String>)> {
+    let output = |key: &Key, lead: &str| match key {
+        Key::Char(_) => dof.adaptive().output(lead, key).to_string(),
+        Key::Special(SpecialKey::Repeat) => lead.chars().last().unwrap().to_string(),
+        key => {
+            let magic = dof.magic().key(key.magic_label().unwrap()).unwrap();
+            magic.rule(lead).unwrap_or_default().to_string()
+        }
+    };
+
+    let is_magic = |key: &Key| {
+        key.magic_label()
+            .is_some_and(|l| dof.magic().key(l).is_some())
+    };
+    let mut keys = dof
+        .main_layer()
+        .keys()
+        .zip(dof.fingering().keys())
+        .filter(|(key, _)| {
+            key.is_char() || is_magic(key) || **key == Key::Special(SpecialKey::Repeat)
+        })
+        .map(|(key, finger)| {
+            let outputs = leads.iter().map(|lead| output(key, lead)).collect();
+            (*finger as u8, outputs)
+        })
+        .collect::<Vec<_>>();
+    keys.sort_by_key(|(finger, _)| *finger);
+    keys
+}
+
+fn assert_types_the_same(a: &Dof, b: &Dof, name: &str) {
+    let chars = a.main_layer().keys().filter_map(Key::char_output);
+    let magic = a.magic().keys().values().flat_map(|key| key.leading());
+    let rules = magic.chain(a.adaptive().leading()).map(String::from);
+    let leads = chars.map(String::from).chain(rules).collect();
+
+    assert_eq!(typing(a, &leads), typing(b, &leads), "{name}");
+}
+
+#[test]
+fn reading_an_export_gives_the_same_layout() {
+    for (name, dof) in EXAMPLES {
+        let dof = serde_json::from_str::<Dof>(dof).unwrap();
+        let import = read(&export(&dof, Format::Mana2).unwrap().text);
+
+        assert_types_the_same(&dof, &import.dof, name);
+        assert!(import.lost.is_empty(), "{name}: {:?}", import.lost);
+
+        // Other boards have the position of each key, and only ANSI and ISO are recognized
+        if ["opal", "minimal", "rotation"].contains(&name) {
+            assert_eq!(dof.form_factor(), import.dof.form_factor(), "{name}");
+            let rows = dof.board().rows().zip(import.dof.board().rows());
+            assert!(rows.take(3).all(|(a, b)| a == b), "{name}");
+        }
+    }
+}
+
+#[test]
+fn holds_and_combos_are_read() {
+    let holds = read(&mana2(HOLDS).text).dof;
+    let hold = |row, col| holds.hold("main", Pos::new(row, col)).map(Key::to_string);
+    let first_row = [0, 1, 2, 3, 4].map(|col| hold(0, col).unwrap_or_default());
+    assert_eq!(first_row, ["x", "@", "é", "z", ""]);
+    assert_eq!(hold(1, 0), None);
+
+    let combos = read(&mana2(COMBOS).text).dof;
+    let expected = (vec![Pos::new(0, 0), Pos::new(0, 1)], Key::Char('ß'));
+    assert_eq!(combos.combos().0["main"], [expected]);
+}
+
+#[test]
+fn comments_nulls_and_groups() {
+    let Import { dof, lost } = read(
+        r#"// "fingers": {
+        {
+            "layout": {
+                "fingers": [
+                    "(a b) ( ) (< >) skip c", /* not a string: " */
+                    "(<space repeat> $shift) (d $nav) <e /> $sym",
+                ],
+                "thumbs": ["repeat"],
+            },
+            "fingermap": ["0 1 2 3 3 3 3", "0 1 2 3", "9"],
+            "board": { "rowOrColumnStagger": [1, 0.5, 0, 0, 0, 0, 0,], "splitAngle": null },
+            "combos": [
+                { "inputs": ["cd"], "output": "word" },
+                { "inputs": ["dc"], "output": "x" },
+                { "inputs": ["ab"], "output": "x" },
+                { "inputs": ["c", "d"], "output": "x" },
+            ],
+            "layers": [{ "name": "/* nav //", "layer": [] }],
+            "magic": null,
+        } // the end"#,
+    );
+
+    assert_eq!(main_layer(&dof), ["a ( ) < ~ c", "spc d e", "rpt"],);
+    assert_eq!(dof.hold("main", Pos::new(0, 0)), Some(&Key::Char('b')));
+    assert_eq!(dof.hold("main", Pos::new(0, 3)), Some(&Key::Char('>')));
+    assert_eq!(
+        dof.hold("main", Pos::new(1, 0)),
+        Some(&Key::Special(SpecialKey::Shift))
+    );
+    assert_eq!(dof.combos().0["main"].len(), 1);
+    assert_eq!(lost.len(), 8, "{lost:#?}");
+}
+
+#[test]
+fn half_rows_are_joined() {
+    let Import { dof, lost } = read(
+        r#"{
+            "layout": { "fingers": ["a b", "c d", "e f", "g h", "i j", "k l"], "thumbs": ["space", "m"] },
+            "fingermap": ["2 3", "6 7", "2 3", "6 7", "2 3", "6 7"],
+            "board": { "isRowStaggered": true, "rowOrColumnStagger": [0, 0, 0.25, 0.25, 0.75, 0.75] }
+        }"#,
+    );
+
+    assert_eq!(
+        main_layer(&dof),
+        ["a b c d", "e f g h", "i j k l", "~ ~ spc m"]
+    );
+    assert_eq!(dof.form_factor(), FormFactor::Ansi);
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+#[test]
+fn symbols_become_the_key_that_they_are() {
+    let rules = [
+        // Types l after everything, but l can't be on the layout twice because it's in a swap
+        ("a@", "al"),
+        ("l@", "ll"),
+        ("n@", "nl"),
+        ("al", "an"),
+        ("an", "al"),
+        // Always a
+        ("l#", "la"),
+        ("n#", "na"),
+        // Looks like a repeat key, but has just one letter
+        ("n%", "nn"),
+        // An uppercase letter as the symbol
+        ("aY", "ay"),
+    ];
+    let Import { dof, lost } = read(&file(["a l n @ #", "% Y", ""], &rules));
+
+    assert_eq!(main_layer(&dof), ["a l n &mgc a", "&mgc2 &mgc3", "spc"]);
+    assert_eq!(dof.magic().key("mgc2").unwrap().rule("n"), Some("n"));
+    assert_eq!(dof.adaptive().output("a", &Key::Char('l')), &Key::Char('n'));
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+#[test]
+fn rules_that_dont_fit_are_reported() {
+    let rules = [
+        ("ab", "ac"),
+        ("a@", "ab"),
+        ("@@", "@b"),
+        ("b@", "xy"),
+        ("ax", "ay"),
+        // @ is a magic key, so it can't trade places with c
+        ("bc", "b@"),
+        ("b@", "bc"),
+    ];
+    let Import { dof, lost } = read(&file(["a b c @", "", ""], &rules));
+
+    assert_eq!(main_layer(&dof), ["a b c &mgc", "spc"]);
+    assert_eq!(dof.magic().key("mgc").unwrap().len(), 2);
+    assert!(dof.adaptive().is_empty());
+    assert_eq!(
+        lost,
+        [
+            "rules that change more than what one key types: b@ -> xy, ax -> ay",
+            "rules for after a magic key: @@ -> @b",
+            "rules for a letter or punctuation key that doesn't trade places with another key: ab -> ac, bc -> b@",
+        ]
+    );
+}
+
+#[test]
+fn broken_files_give_an_error() {
+    let error = |text: &str| match import(text, Format::Mana2) {
+        Ok(import) => panic!("{text} was read as {import:?}"),
+        Err(e) => e.to_string(),
+    };
+
+    let whole = mana2(HOLDS).text;
+    let whole = whole.trim_end();
+    for (i, _) in whole.char_indices() {
+        error(&whole[..i]);
+    }
+
+    let empty = file(["", "", ""], &[]);
+    let valid = file(["a b", "c", ""], &[]);
+    read(&valid);
+    for (text, expected) in [
+        ("[]".into(), "not a layout"),
+        ("{}".into(), "missing field `layout`"),
+        (
+            r#"{ "layout": { "fingers": "a" } }"#.into(),
+            "expected a sequence at line 1 column 28",
+        ),
+        (
+            r#"{ "layout": { "fingers": [1] } }"#.into(),
+            "expected a string",
+        ),
+        ("[".repeat(100_000), "not a layout"),
+        (empty, "no keys"),
+        (r#"{ "layout": {} }"#.into(), "no keys"),
+        (
+            valid.replace("a b", "a bc"),
+            "can't read the key 'bc' in row 1",
+        ),
+        (
+            valid.replace("a b", "(a b"),
+            "can't read the key '(a b' in row 1",
+        ),
+        (valid.replace("a b", "(a (b c))"), "can't read the key"),
+        (valid.replace("a b", "()"), "can't read the key '()'"),
+        (valid.replace("a b", "a \u{a0}"), "can't read the key"),
+        (valid.replace("0 1 2", "0"), "row 1 has 2 keys, but"),
+        (
+            valid.replace("0 1 2", "0 1 10"),
+            "'10' in row 1 of the fingermap",
+        ),
+        (valid.replace("[0,0,0]", "[0]"), "a number for every row"),
+        (
+            valid.replace("true", "false").replace("[0,0,0]", "[0]"),
+            "a number for every column",
+        ),
+        (valid.replace("[0,0,0]", "[1e999]"), "not a layout"),
+    ] {
+        // Removing everything after the first finger leaves too few of them
+        let text = if expected.starts_with("row 1 has") {
+            text.replace("0 3 3 6 6 7 8 9", "0")
+        } else {
+            text
+        };
+        let error = error(&text);
+        assert!(error.contains(expected), "{expected} is not in: {error}");
+    }
+
+    assert!(import("", Format::Kanata).is_err());
+}
+
+#[test]
+fn huge_files_are_read() {
+    let chars = (0x4e00..0x9000)
+        .filter_map(char::from_u32)
+        .collect::<Vec<_>>();
+    let row = chars.iter().map(|c| format!("{c} ")).collect::<String>();
+    // Every key types the next one, so nothing trades places until the last one
+    let rules = chars
+        .windows(2)
+        .map(|pair| (format!("a{}", pair[0]), format!("a{}", pair[1])));
+    let rules = rules.collect::<Vec<_>>();
+    let rules = rules
+        .iter()
+        .map(|(i, o)| (i.as_str(), o.as_str()))
+        .collect::<Vec<_>>();
+
+    let text = file([&row, &"skip ".repeat(100_000), "a"], &rules);
+    let text = text.replacen("0 1 2 3 3 6 6 7 8 9", &"0 ".repeat(chars.len()), 1);
+    let import = read(&text);
+    assert_eq!(import.dof.main_layer().keys().count(), chars.len() + 2);
+    assert_eq!(import.lost.len(), 1);
+}
+
+fn go(args: &[&str]) -> String {
     let output = Command::new("go")
-        .args(["run", "."])
-        .args(paths)
+        .args(args)
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mana2"))
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Loads files with mana2's own code, see tests/mana2.
+fn load_with_mana2(dir: &str, files: impl Iterator<Item = (String, String)>) {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = files.map(|(name, text)| {
+        let path = dir.join(name).with_extension("jsonc");
+        std::fs::write(&path, text).unwrap();
+        path.into_os_string().into_string().unwrap()
+    });
+
+    let paths = paths.collect::<Vec<_>>();
+    let args = ["run", "."]
+        .into_iter()
+        .chain(paths.iter().map(String::as_str));
+    go(&args.collect::<Vec<_>>());
+}
+
+#[test]
+#[ignore = "needs go"]
+fn mana2_can_load_exports() {
+    let files = EXAMPLES.map(|(name, dof)| (name.into(), mana2(dof).text));
+    load_with_mana2("exports", files.into_iter());
+}
+
+#[test]
+#[ignore = "needs go"]
+fn layouts_of_mana2_can_be_read_and_written() {
+    let dir = go(&["list", "-f", "{{.Dir}}", "-m", "codeberg.org/zakkkk/mana2"]);
+    let layouts = std::path::Path::new(dir.trim()).join("data/layouts");
+    let files = std::fs::read_dir(layouts).unwrap().map(|entry| {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let dof = read(&std::fs::read_to_string(path).unwrap()).dof;
+
+        let text = export(&dof, Format::Mana2).unwrap().text;
+        assert_types_the_same(&dof, &read(&text).dof, &name);
+        (name, text)
+    });
+
+    let files = files.collect::<Vec<_>>();
+    assert!(files.len() > 70, "only {} layouts", files.len());
+    load_with_mana2("mana2_layouts", files.into_iter());
 }
