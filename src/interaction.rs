@@ -166,9 +166,21 @@ impl Dof {
             pos: pos2,
         } = keypos2.into();
 
-        let hold = |layer, pos| self.0.hold.get(layer)?.get_key(pos).ok().cloned();
-        let hold1 = hold(&layer_name1, pos1).unwrap_or_default();
-        let hold2 = hold(&layer_name2, pos2).unwrap_or_default();
+        let key = |layer: &str, pos| {
+            self.layer(layer)
+                .ok_or_else(|| DE::LayerDoesntExist(layer.into()))?
+                .get_key(pos)
+                .cloned()
+        };
+        let key1 = key(&layer_name1, pos1)?;
+        let key2 = key(&layer_name2, pos2)?;
+
+        let hold = |layer, pos| match self.0.hold.get(layer) {
+            Some(hold) => hold.get_key(pos).cloned(),
+            None => Ok(Key::Empty),
+        };
+        let hold1 = hold(&layer_name1, pos1)?;
+        let hold2 = hold(&layer_name2, pos2)?;
         let can_move = |hold: &Key| hold.is_char() || hold.is_empty();
 
         let moves_hold = hold1.is_char() || hold2.is_char();
@@ -177,47 +189,16 @@ impl Dof {
             return Err(DE::HoldCantMove(hold.to_string()).into());
         }
 
-        if layer_name1 == layer_name2 {
-            if pos1 == pos2 {
-                return Ok(());
+        // Everything that can fail is above this, so that an error leaves the layout as it was
+        for (layer, pos, key) in [(&layer_name1, pos1, key2), (&layer_name2, pos2, key1)] {
+            if let Some(layer) = self.0.layers.get_mut(layer) {
+                layer.set_key(pos, key)?;
             }
+        }
 
-            let layer = self
-                .0
-                .layers
-                .get_mut(&layer_name1)
-                .ok_or(DE::LayerDoesntExist(layer_name1.clone()))?;
-
-            let key1 = layer.get_key(pos1).cloned()?;
-            let key2 = layer.get_key(pos2).cloned()?;
-
-            layer.set_key(pos1, key2)?;
-            layer.set_key(pos2, key1)?;
-
-            if moves_hold && let Some(hold) = self.0.hold.get_mut(&layer_name1) {
-                hold.set_key(pos1, hold2)?;
-                hold.set_key(pos2, hold1)?;
-            }
-        } else {
-            let mut layer1 = self
-                .0
-                .layers
-                .remove(&layer_name1)
-                .ok_or(DE::LayerDoesntExist(layer_name1.clone()))?;
-
-            let mut layer2 = self
-                .0
-                .layers
-                .remove(&layer_name2)
-                .ok_or(DE::LayerDoesntExist(layer_name2.clone()))?;
-
-            let key1 = layer1.get_key_mut(pos1)?;
-            let key2 = layer2.get_key_mut(pos2)?;
-
-            std::mem::swap(key1, key2);
-
-            self.0.layers.insert(layer_name1, layer1);
-            self.0.layers.insert(layer_name2, layer2);
+        if moves_hold && let Some(hold) = self.0.hold.get_mut(&layer_name1) {
+            hold.set_key(pos1, hold2)?;
+            hold.set_key(pos2, hold1)?;
         }
 
         Ok(())
@@ -307,6 +288,24 @@ mod tests {
             .expect("couldn't swap because");
 
         assert_eq!(minimal_json, minimal_clone);
+    }
+
+    #[test]
+    fn failed_swap_changes_nothing() {
+        let dof = serde_json::from_str::<Dof>(MINIMAL).expect("couldn't parse json");
+
+        for (key1, key2) in [
+            (("main", (0, 0)), ("nope", (0, 0))),
+            (("nope", (0, 0)), ("main", (0, 0))),
+            (("main", (0, 0)), ("shift", (9, 9))),
+            (("main", (9, 9)), ("shift", (0, 0))),
+            (("main", (0, 0)), ("main", (9, 9))),
+            (("nope", (0, 0)), ("nope", (0, 1))),
+        ] {
+            let mut swapped = dof.clone();
+            assert!(swapped.swap(key1, key2).is_err());
+            assert_eq!(swapped, dof);
+        }
     }
 
     #[test]
