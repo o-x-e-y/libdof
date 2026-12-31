@@ -264,7 +264,8 @@ impl Exporter<'_> {
         for name in &names {
             let _ = write!(
                 layers,
-                "(deflayer {name}\n{})\n\n",
+                "(deflayer {}\n{})\n\n",
+                name_of(name),
                 self.layer(name, &board)
             );
         }
@@ -340,10 +341,12 @@ impl Exporter<'_> {
                     Some(position) => {
                         let tap = self.tap(name, pos, key);
                         rows[position.0][position.1] = match hold {
-                            Some(hold) => self.alias(format!("hold-{name}-{y}-{x}"), |this| {
-                                let hold = this.held(hold);
-                                format!("(tap-hold $hold-time $hold-time {tap} {hold})")
-                            }),
+                            Some(hold) => {
+                                self.alias(format!("hold-{}-{y}-{x}", name_of(name)), |this| {
+                                    let hold = this.held(hold);
+                                    format!("(tap-hold $hold-time $hold-time {tap} {hold})")
+                                })
+                            }
                             None => tap,
                         };
                     }
@@ -401,7 +404,7 @@ impl Exporter<'_> {
                     Some(keys) if layer != "shift" => {
                         let action = self.action(layer, output);
                         let others = layers.iter().filter(|other| **other != layer);
-                        let others = others.map(|other| other.as_str()).collect::<Vec<_>>();
+                        let others = others.map(|other| name_of(other)).collect::<Vec<_>>();
                         let _ = writeln!(
                             chords,
                             "  ({}) {action} {COMBO_TIMEOUT_MS} all-released ({})",
@@ -429,11 +432,11 @@ impl Exporter<'_> {
             Key::Word(text) => self.type_text(text),
             Key::Special(special) => special_key(special).into(),
             Key::Layer { label } if label == "shift" => "lsft".into(),
-            Key::Layer { label } => format!("(layer-while-held {label})"),
+            Key::Layer { label } => format!("(layer-while-held {})", name_of(label)),
             Key::Magic { label } => self.magic(label),
             Key::OneShot(one_shot) => {
                 let name = match one_shot {
-                    OneShot::Layer { label } => format!("one-shot-layer-{label}"),
+                    OneShot::Layer { label } => format!("one-shot-layer-{}", name_of(label)),
                     modifier => format!("one-shot-{}", modifier.held()),
                 };
                 self.alias(name, |this| {
@@ -514,10 +517,13 @@ impl Exporter<'_> {
             return self.type_char(c);
         }
 
-        self.alias(format!("shift-{}", alias_name(c)), |this| {
-            let plain = this.type_char(c);
-            this.with_shift(plain, &shifted)
-        })
+        self.alias(
+            format!("shift-{}", name_of(c.encode_utf8(&mut [0; 4]))),
+            |this| {
+                let plain = this.type_char(c);
+                this.with_shift(plain, &shifted)
+            },
+        )
     }
 
     fn with_shift(&mut self, plain: String, shifted: &Key) -> String {
@@ -635,8 +641,7 @@ impl Exporter<'_> {
             return "XX".into();
         };
 
-        let name = label.chars().filter(|c| c.is_alphanumeric());
-        self.alias(format!("magic-{}", name.collect::<String>()), |this| {
+        self.alias(format!("magic-{}", name_of(label)), |this| {
             let mut rules = magic.rules().iter().collect::<Vec<_>>();
             rules.sort_by_key(|(lead, _)| std::cmp::Reverse(lead.chars().count()));
 
@@ -691,18 +696,22 @@ impl Exporter<'_> {
         });
         leads.sort_by_key(|lead| std::cmp::Reverse(lead.chars().count()));
 
-        self.alias(format!("swap-{}", alias_name(c)), |this| {
-            // Nothing swaps while shift is held
-            let mut switch = format!("(switch\n    (lsft rsft) {} break\n", this.typed(c));
-            for lead in leads {
-                if let (Some(after), Key::Char(o)) = (this.after(lead), adaptive.output(lead, &key))
-                {
-                    let action = this.type_char(*o);
-                    let _ = writeln!(switch, "    ({after}) {action} break");
+        self.alias(
+            format!("swap-{}", name_of(c.encode_utf8(&mut [0; 4]))),
+            |this| {
+                // Nothing swaps while shift is held
+                let mut switch = format!("(switch\n    (lsft rsft) {} break\n", this.typed(c));
+                for lead in leads {
+                    if let (Some(after), Key::Char(o)) =
+                        (this.after(lead), adaptive.output(lead, &key))
+                    {
+                        let action = this.type_char(*o);
+                        let _ = writeln!(switch, "    ({after}) {action} break");
+                    }
                 }
-            }
-            switch + &format!("    () {} break)", this.type_char(c))
-        })
+                switch + &format!("    () {} break)", this.type_char(c))
+            },
+        )
     }
 }
 
@@ -714,12 +723,14 @@ fn lowercase(c: char) -> char {
     }
 }
 
-/// Quotes, brackets and semicolons mean something to kanata.
-fn alias_name(c: char) -> String {
-    match c {
-        '(' | ')' | '"' | ';' => format!("u{:x}", c as u32),
+/// Spaces and some symbols can't be in the name of a layer or alias.
+fn name_of(text: &str) -> String {
+    let name = text.chars().map(|c| match c {
+        '(' | ')' | '"' | ';' | '#' | '|' | '$' | '@' => format!("u{:x}", c as u32),
+        c if c.is_whitespace() || c.is_control() => format!("u{:x}", c as u32),
         c => c.into(),
-    }
+    });
+    name.collect()
 }
 
 /// Just a number is a delay in a macro.

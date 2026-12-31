@@ -412,6 +412,44 @@ fn numbers_in_words() {
 }
 
 #[test]
+fn labels_with_symbols() {
+    let labels = [
+        "*", "!", "m-1", "m1", "a(", "b)", "c\"", "d;", "$e", "#|", "@g", "'", "é",
+    ];
+    for [first, second] in labels.map(|label| [label, "other"]).into_iter().chain([
+        ["*", "!"],
+        ["m-1", "m1"],
+        ["a(", "a)"],
+    ]) {
+        let json = serde_json::json!({
+            "name": "Labels",
+            "board": "ansi",
+            "layers": {
+                "main": [format!("a &{first} &{second} @{first} !@{second}")],
+                first: ["1 * * * *"],
+                second: ["2 * * * *"],
+                "my layer": ["3 * * * *"]
+            },
+            "magic": { first: { "a": "x" }, second: { "a": "y" } },
+            "fingering": ["0 1 2 3 4"]
+        });
+        let config = kanata(&json.to_string());
+        assert_eq!(config.lost, Vec::<String>::new());
+
+        assert_eq!(
+            type_keys(&config.text, "q w q e"),
+            "axay",
+            "{first} {second}"
+        );
+        let mut events = vec![("r", KeyValue::Press)];
+        events.extend(tap("q"));
+        events.push(("r", KeyValue::Release));
+        events.extend(["t", "q", "q"].into_iter().flat_map(tap));
+        assert_eq!(simulate(&config.text, &events), "12a", "{first} {second}");
+    }
+}
+
+#[test]
 fn shift_works_for_words_and_accents() {
     let config = kanata(
         r#"{
