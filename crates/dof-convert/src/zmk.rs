@@ -20,10 +20,11 @@ const MODULE: &str = "\
 // This needs https://github.com/urob/zmk-adaptive-key. In config/west.yml, add this to the remotes:
 //     - name: urob
 //       url-base: https://github.com/urob
-// and this to the projects, with the same revision as zmk has there:
+// and this to the projects:
 //     - name: zmk-adaptive-key
 //       remote: urob
 //       revision: main
+// The revision of zmk has to be main as well. Keys can get stuck with v0.3 of the module.
 ";
 
 const TIMES: [(&str, u32, &str); 4] = [
@@ -49,8 +50,8 @@ const TIMES: [(&str, u32, &str); 4] = [
     ),
 ];
 
-/// ZMK has room for 64 key presses and releases by default.
-const MAX_WORD: usize = 32;
+/// ZMK has room for 64 key presses and releases by default, which is enough for two of these in a row.
+const MAX_WORD: usize = 16;
 
 const SHIFT: &str = "<(MOD_LSFT|MOD_RSFT)>";
 
@@ -132,30 +133,37 @@ impl fmt::Display for Binding {
     }
 }
 
+/// The layers that can be reached from this one.
+fn next_layers<'a>(dof: &'a Dof, layer: &str) -> BTreeSet<&'a str> {
+    let grids = [dof.layers().get(layer), dof.holds().get(layer)];
+    let keys = grids.into_iter().flatten().flat_map(|grid| grid.keys());
+    let combos = dof.combos().0.get(layer).into_iter().flatten();
+    let labels = keys
+        .chain(combos.map(|(_, output)| output))
+        .filter_map(|key| match key {
+            Key::OneShot(OneShot::Layer { label }) => Some(label.as_str()),
+            key => key.layer_label(),
+        });
+    labels.filter(|label| *label != "shift").collect()
+}
+
 /// The names of the layers without shift, in the order that ZMK needs. The highest one that is active
 /// wins, so a layer comes after the ones that lead to it.
 fn layers(dof: &Dof) -> Vec<&str> {
     fn visit<'a>(dof: &'a Dof, layer: &'a str, seen: &mut Vec<&'a str>, order: &mut Vec<&'a str>) {
-        if layer == "shift" || seen.contains(&layer) {
+        if seen.contains(&layer) {
             return;
         }
         seen.push(layer);
 
-        let grids = [dof.layers().get(layer), dof.holds().get(layer)];
-        for key in grids.into_iter().flatten().flat_map(|grid| grid.keys()) {
-            let next = match key {
-                Key::OneShot(OneShot::Layer { label }) => Some(label.as_str()),
-                key => key.layer_label(),
-            };
-            if let Some(next) = next {
-                visit(dof, next, seen, order);
-            }
+        for next in next_layers(dof, layer) {
+            visit(dof, next, seen, order);
         }
         order.push(layer);
     }
 
     let (mut seen, mut order) = (Vec::new(), Vec::new());
-    for layer in dof.layers().keys().filter(|layer| *layer != "main") {
+    for layer in dof.layers().keys().filter(|layer| *layer != "shift") {
         visit(dof, layer, &mut seen, &mut order);
     }
     order.retain(|layer| *layer != "main");
@@ -386,6 +394,11 @@ impl Exporter<'_> {
             true => MODULE,
             false => "",
         };
+        let chosen = self.board.label.as_ref().map_or_else(String::new, |label| {
+            format!(
+                "//\n// The keys are in the order of {label}. If the keyboard has more than one physical layout,\n// add this to the end of the file:\n//     / {{ chosen {{ zmk,physical-layout = &{label}; }}; }};\n"
+            )
+        });
         let times = TIMES.iter().filter(|(name, ..)| body.contains(name));
         let times =
             times.map(|(name, ms, what)| format!("// In ms, {what}\n#define {name} {ms}\n"));
@@ -395,7 +408,7 @@ impl Exporter<'_> {
         }
 
         format!(
-            "// {name}\n// For a system that is set to US qwerty.\n{module}\n#include <behaviors.dtsi>\n#include <dt-bindings/zmk/keys.h>\n#include <dt-bindings/zmk/modifiers.h>\n\n{times}{body}"
+            "// {name}\n// For a system that is set to US qwerty.\n{module}{chosen}\n#include <behaviors.dtsi>\n#include <dt-bindings/zmk/keys.h>\n#include <dt-bindings/zmk/modifiers.h>\n\n{times}{body}"
         )
     }
 
@@ -428,6 +441,11 @@ impl Exporter<'_> {
                     continue;
                 };
                 unused.remove(&position);
+                if is_main && self.board.moved.contains(&pos) {
+                    self.lost.push(format!(
+                        "the place of the {key} key, it had to go to another column"
+                    ));
+                }
 
                 // Transparent keys include the hold of the main layer
                 if !is_main && key.is_transparent() && hold == dof.hold("main", pos) {
@@ -798,6 +816,15 @@ impl Exporter<'_> {
         let dof = self.dof;
         let quoted = |lead: &String| format!("'{lead}'");
 
+        for (i, layer) in self.layers.iter().enumerate() {
+            for next in next_layers(dof, layer) {
+                if self.layer_index(next).is_some_and(|index| index < i) {
+                    self.lost.push(format!(
+                        "going from the {layer} layer to {next}, because ZMK can only go in one direction between them"
+                    ));
+                }
+            }
+        }
         if !self.untyped.is_empty() {
             let untyped = self.untyped.iter().map(char::to_string).collect::<Vec<_>>();
             self.lost.push(format!(

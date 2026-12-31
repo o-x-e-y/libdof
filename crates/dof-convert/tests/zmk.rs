@@ -205,6 +205,142 @@ fn keys_are_in_the_order_of_the_board() {
     assert_eq!(main_layer(&export.text), letters(expected));
 }
 
+/// The names of keys, with `~` for keys that do nothing.
+fn keys(rows: &str) -> Vec<String> {
+    let keys = rows.split_whitespace();
+    keys.map(|key| match key {
+        "~" => "none".into(),
+        key => format!("kp {key}"),
+    })
+    .collect()
+}
+
+#[test]
+fn keys_go_to_the_same_place_on_real_boards() {
+    // These have all kinds of keys around the ones for letters
+    let jian = "
+        ~ ~ Q W E R T  Y U I O P ~ ~
+          ~ A S D F G  H J K L SEMI ~
+          ~ Z X C V B  N M COMMA DOT FSLH ~
+              ~ ~ SPACE  LSHFT ~ ~";
+    let kyria = "
+        Q W E R T  Y U I O P
+        A S D F G  H J K L SEMI
+        Z X C V B ~ ~  ~ ~ N M COMMA DOT FSLH
+        ~ ~ ~ ~ SPACE  LSHFT ~ ~ ~ ~";
+    let corne = "
+        Q W E R T  Y U I O P
+        A S D F G  H J K L SEMI
+        Z X C V B  N M COMMA DOT FSLH
+        ~ ~ SPACE  LSHFT ~ ~";
+    let ortho = "
+        ~ Q W E R T  Y U I O P ~
+        ~ A S D F G  H J K L SEMI ~
+        ~ Z X C V B  N M COMMA DOT FSLH ~
+        ~ ~ ~ ~ ~ SPACE  LSHFT ~ ~ ~ ~ ~";
+    let tkl = "
+        ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~  ~ ~ ~
+        ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~  ~ ~ ~
+        ~ Q W E R T Y U I O P ~ ~ ~  ~ ~ ~
+        ~ A S D F G H J K L SEMI ~ ~
+        ~ Z X C V B N M COMMA DOT FSLH ~  ~
+        ~ ~ ~ SPACE LSHFT ~ ~ ~  ~ ~ ~";
+    let hhkb = "
+        ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~
+        ~ Q W E R T Y U I O P ~ ~ ~
+        ~ A S D F G H J K L SEMI ~ ~
+        ~ Z X C V B N M COMMA DOT FSLH ~
+        ~ ~ ~ SPACE LSHFT ~ ~";
+
+    let split = ["ansi", "ortho", "colstag"].as_slice();
+    for (board, layouts, expected) in [
+        (include_str!("boards/jian_full.dtsi"), split, jian),
+        (include_str!("boards/kyria_5column.dtsi"), split, kyria),
+        (include_str!("boards/corne_5column.dtsi"), split, corne),
+        (include_str!("boards/ortho_4x12.dtsi"), split, ortho),
+        (include_str!("boards/tkl_ansi.dtsi"), &["ansi"], tkl),
+        (include_str!("boards/60_hhkb.dtsi"), &["ansi"], hhkb),
+    ] {
+        for layout in layouts {
+            let json = QWERTY.replace("ansi", layout);
+            let export = on_board(&json, board.into());
+            let context = format!("{layout} on {expected}");
+            assert_eq!(main_layer(&export.text), keys(expected), "{context}");
+
+            // Only the letters
+            let json = json
+                .replace(",\n        \"~ ~ spc sft\"", "")
+                .replace(",\n        \"LP LT LT RT\"", "");
+            let export = on_board(&json, board.into());
+            let letters = expected.replace("SPACE", "~").replace("LSHFT", "~");
+            assert_eq!(main_layer(&export.text), keys(&letters), "{context}");
+        }
+    }
+}
+
+#[test]
+fn says_which_physical_layout_it_is_for() {
+    let board = include_str!("boards/corne_5column.dtsi");
+    let text = on_board(QWERTY, board.into()).text;
+    let chosen = "chosen { zmk,physical-layout = &foostan_corne_5col_layout; };";
+    assert!(text.contains(chosen), "{text}");
+    assert!(!zmk(QWERTY).text.contains("chosen"));
+}
+
+#[test]
+fn says_when_a_key_is_in_another_column() {
+    // B is for the right hand, which has no place for another key next to N
+    let json = QWERTY.replacen(
+        "LP LR LM LI LI  RI RI RM RR RP\",\n        \"LP LT",
+        "LP LR LM LI RI  RI RI RM RR RP\",\n        \"LP LT",
+        1,
+    );
+    let export = on_board(&json, split(3, 6));
+    let bottom = "~ Z X C V ~  N M COMMA DOT FSLH B";
+    assert_eq!(main_layer(&export.text)[24..36], keys(bottom));
+    let moved = "the place of the b key, it had to go to another column";
+    assert!(export.lost.contains(&moved.into()), "{:?}", export.lost);
+}
+
+#[test]
+fn says_when_layers_lead_to_each_other() {
+    let json = r#"{
+        "name": "Layers",
+        "board": "ortho",
+        "layers": {
+            "main": ["a b @num"],
+            "num": ["1 @sym *"],
+            "sym": ["! @fun @num"],
+            "fun": ["( ) *"]
+        },
+        "fingering": ["0 1 2"]
+    }"#;
+    let going = |export: Export| {
+        let lost = export.lost.into_iter();
+        lost.filter(|lost| lost.starts_with("going"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        going(zmk(json)),
+        ["going from the sym layer to num, because ZMK can only go in one direction between them"]
+    );
+    assert!(going(zmk(&json.replace("@fun @num", "@fun *"))).is_empty());
+}
+
+#[test]
+fn words_that_are_too_long_are_lost() {
+    let json = |word: &str| {
+        format!(
+            r#"{{ "name": "Words", "board": "ortho", "layers": {{ "main": ["a {word}"] }}, "fingering": ["0 1"] }}"#
+        )
+    };
+    let two = "abcdefghijklmnop";
+    assert!(!zmk(&json(two)).lost.iter().any(|lost| lost.contains(two)));
+    let long = zmk(&json("abcdefghijklmnopq"));
+    assert!(long.lost.iter().any(|lost| lost.contains("more than 16")));
+    assert_eq!(main_layer(&long.text), ["kp A", "none"]);
+}
+
 #[test]
 fn keys_that_do_not_fit_are_lost() {
     let json = QWERTY.replace("~ ~ spc sft", "1 2 spc sft");
@@ -281,6 +417,7 @@ fn behaviors() {
         "#define HOLD_MS 200\n",
         "#define ONE_SHOT_MS 1000\n",
         "url-base: https://github.com/urob\n",
+        "The revision of zmk has to be main as well.",
         "&sk {\n    release-after-ms = <ONE_SHOT_MS>;\n    quick-release;\n};",
         "&hold_kp_kp LCTRL T ",
         "key-positions = <26 27>;",

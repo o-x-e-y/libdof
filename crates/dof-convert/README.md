@@ -56,17 +56,21 @@ crate is licensed under LGPL-3.0, unlike the code here.
 
 - The keymap is for a system that is set to US qwerty.
 - Magic keys, adaptive swaps and dead keys need the module zmk-adaptive-key. What to add to `west.yml`
-  is at the top of the file. Nothing has to change in the `.conf` file.
+  is at the top of the file. Both ZMK and the module have to be on `main`, and not on `v0.3` like in ZMK's
+  template: keys can get stuck with that version of the module. Nothing has to change in the `.conf` file.
 - `--board` is a devicetree file with one `zmk,physical-layout`. ZMK has them in
   [`app/dts/layouts`](https://github.com/zmkfirmware/zmk/tree/main/app/dts/layouts), and some in the
-  folder of the keyboard. Without it, the keys are in the order of the layout, so you have to put them in
-  the order of your keyboard yourself.
+  folder of the keyboard. If the keyboard has more than one, like a Corne, the one you use also has to be
+  chosen. How to do that is at the top of the keymap. Without `--board`, the keys are in the order of the
+  layout, so you have to put them in the order of your keyboard yourself.
 - Keys go to the same row and finger on the keyboard, starting at the bottom row. The bottom row of an
   angle mod is put back in order. Thumb keys start at the inside. A keyboard with staggered rows only works
-  for a layout with the same shape.
+  for letters that have the same stagger, like `ansi`.
 - Rules only work after a single character, because only the last key is remembered. Shift is a key too, so
   a magic key does nothing right after pressing shift, and a dead key is cancelled by it.
-- Characters that aren't on a US keyboard are left out.
+- Characters that aren't on a US keyboard are left out, and so are words of more than 16 characters.
+- Two layers can't both lead to each other. ZMK uses the layer with the highest number if more than one is
+  active.
 - Only time decides whether a key is held, like for kanata. All times are at the top of the file.
 - If a symbol on the shift layer doesn't need shift, keys that are pressed while it's down may not get shift
   either.

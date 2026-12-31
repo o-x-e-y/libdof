@@ -10,27 +10,31 @@ use libdof::{
 
 use crate::ExportError;
 
-/// Costs for putting a key on another place than where its finger is. Leaving out one key is better
-/// than moving more than two keys to another finger, since it gets a free place afterwards.
-const OTHER_FINGER: f64 = 1.0;
-const NO_PLACE: f64 = 2.0;
-/// Decides between places for the same finger.
-const NOT_HOME: f64 = 0.01;
+/// Not having a place for a key is as bad as moving this many keys to the finger next to it.
+const NO_PLACE: usize = 2;
 
 /// The columns that a hand is on. Boards can have more on both sides.
 const HAND_COLUMNS: usize = 5;
+
+/// The index of the key on the keyboard for each key of the layout.
+type Positions = Vec<Vec<Option<usize>>>;
 
 /// A keyboard, with the keys in the order that the firmware has them.
 pub struct Board {
     /// The indices of the keys that are next to each other.
     pub rows: Vec<Range<usize>>,
-    positions: Vec<Vec<Option<usize>>>,
+    /// What the physical layout is called in devicetree.
+    pub label: Option<String>,
+    /// Keys that are not in the same column as on the layout, because there was no room.
+    pub moved: Vec<Pos>,
+    positions: Positions,
 }
 
 /// Where a key is, in units of a normal key.
 struct BoardKey {
     x: f64,
     y: f64,
+    width: f64,
     /// The middle, which can be somewhere else if the key is rotated.
     middle: f64,
     is_rotated: bool,
@@ -58,12 +62,17 @@ impl Board {
             rows.push(start..end);
             start = end;
         }
-        Self { rows, positions }
+        Self {
+            rows,
+            label: None,
+            moved: Vec::new(),
+            positions,
+        }
     }
 
     /// Reads a devicetree file with a `zmk,physical-layout`, and puts the keys of the layout on it.
     pub fn from_devicetree(text: &str, dof: &Dof) -> Result<Self, ExportError> {
-        let keys = parse(text)?;
+        let (label, keys) = parse(text)?;
         let mut rows = Vec::<Range<usize>>::new();
         for (i, key) in keys.iter().enumerate() {
             match rows.last_mut() {
@@ -72,11 +81,16 @@ impl Board {
             }
         }
 
-        let positions = match exact(&keys, dof) {
-            Some(positions) => positions,
+        let (positions, moved) = match exact(&keys, dof) {
+            Some(positions) => (positions, Vec::new()),
             None => by_finger(&keys, &rows, dof)?,
         };
-        Ok(Self { rows, positions })
+        Ok(Self {
+            rows,
+            label,
+            moved,
+            positions,
+        })
     }
 
     pub fn position(&self, pos: Pos) -> Option<usize> {
@@ -88,7 +102,7 @@ impl Board {
     }
 }
 
-fn parse(text: &str) -> Result<Vec<BoardKey>, ExportError> {
+fn parse(text: &str) -> Result<(Option<String>, Vec<BoardKey>), ExportError> {
     let text = without_comments(text);
     let invalid = |reason: String| Err(ExportError::InvalidBoard(reason));
 
@@ -101,6 +115,13 @@ fn parse(text: &str) -> Result<Vec<BoardKey>, ExportError> {
             ));
         }
     }
+
+    // The node starts with `label: name {`
+    let before = text.split("\"zmk,physical-layout\"").next();
+    let label = before.and_then(|text| {
+        let (text, _) = text.rsplit_once('{')?;
+        text.rsplit_once(':')?.0.split_whitespace().next_back()
+    });
 
     let mut keys = Vec::new();
     for key in text.split("&key_physical_attrs").skip(1) {
@@ -119,13 +140,14 @@ fn parse(text: &str) -> Result<Vec<BoardKey>, ExportError> {
         keys.push(BoardKey {
             x: *x,
             y: *y,
+            width: *w,
             middle: rx + from_x * cos - from_y * sin,
             is_rotated: *rotation != 0.0,
         });
     }
     match keys.is_empty() {
         true => invalid("its physical layout has no keys".into()),
-        false => Ok(keys),
+        false => Ok((label.map(String::from), keys)),
     }
 }
 
@@ -148,37 +170,81 @@ fn is_used(dof: &Dof, pos: Pos) -> bool {
 }
 
 /// For a layout that is made for the same keyboard, or one with more keys around it.
-fn exact(keys: &[BoardKey], dof: &Dof) -> Option<Vec<Vec<Option<usize>>>> {
+fn exact(keys: &[BoardKey], dof: &Dof) -> Option<Positions> {
+    let is_near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    let rows = dof.board().rows().zip(dof.fingering().rows()).enumerate();
+    let used = rows.flat_map(|(y, (row, fingers))| {
+        let keys = row.iter().zip(fingers).enumerate();
+        keys.map(move |(x, (key, finger))| (Pos::new(y, x), key, finger.is_thumb()))
+    });
+    let used = used
+        .filter(|(pos, ..)| is_used(dof, *pos))
+        .collect::<Vec<_>>();
+
+    // The place of every key if the layout is moved, or nothing if a letter doesn't have one
     let moved = |right: f64, down: f64| {
-        let find = |x: f64, y: f64| {
-            let is_same = |key: &BoardKey| (key.x - x).abs() < 0.01 && (key.y - y).abs() < 0.01;
-            keys.iter().position(is_same)
-        };
-        let rows = dof.board().rows().enumerate();
-        rows.map(|(y, row)| {
-            let row = row.iter().enumerate();
-            row.map(|(x, key)| match find(key.x() + right, key.y() + down) {
-                None if is_used(dof, Pos::new(y, x)) => None,
-                found => Some(found),
-            })
-            .collect()
-        })
-        .collect::<Option<Vec<Vec<_>>>>()
+        let mut places = Vec::new();
+        let mut same = 0;
+        for (pos, key, is_thumb) in &used {
+            let (x, y) = (key.x() + right, key.y() + down);
+            let is_same = |other: &BoardKey| {
+                is_near(other.x, x)
+                    && is_near(other.y, y)
+                    && (*is_thumb || is_near(other.width, key.width()))
+            };
+            if let Some(place) = keys.iter().position(is_same) {
+                places.push((*pos, place));
+                same += 1;
+                continue;
+            }
+            if !is_thumb {
+                return None;
+            }
+
+            // The size of the keys in the bottom row is different on almost every keyboard
+            let from_key = |other: &BoardKey| {
+                let middle = other.x + other.width / 2.0;
+                (middle - x - key.width() / 2.0).abs()
+            };
+            let nearest = keys
+                .iter()
+                .enumerate()
+                .filter(|(place, other)| {
+                    is_near(other.y, y) && places.iter().all(|(_, taken)| taken != place)
+                })
+                .min_by(|(_, a), (_, b)| from_key(a).total_cmp(&from_key(b)));
+            places.extend(nearest.map(|(place, _)| (*pos, place)));
+        }
+        Some((same, right, places))
     };
 
-    if let Some(positions) = moved(0.0, 0.0) {
-        return Some(positions);
-    }
-
-    let rows = dof.board().rows().enumerate();
-    let mut layout =
-        rows.flat_map(|(y, row)| row.iter().enumerate().map(move |(x, key)| (y, x, key)));
-    let (.., first) = layout.find(|(y, x, _)| is_used(dof, Pos::new(*y, *x)))?;
-    let mut found = keys
+    let (_, first, _) = used.iter().find(|(.., is_thumb)| !is_thumb)?;
+    let mut fits = keys
         .iter()
-        .filter_map(|key| moved(key.x - first.x(), key.y - first.y()));
-    // On a grid it fits in more than one place
-    found.next().filter(|_| found.next().is_none())
+        .filter_map(|key| moved(key.x - first.x(), key.y - first.y()))
+        .collect::<Vec<_>>();
+    let most = fits.iter().map(|(same, ..)| *same).max()?;
+    fits.retain(|(same, ..)| *same == most);
+
+    // Without stagger every place looks the same. With it only one row fits, and keys further to the
+    // side than on the keyboard of the layout are for symbols.
+    let is_whole = |x: f64| is_near(x, x.round());
+    let is_staggered = used.iter().any(|(_, key, is_thumb)| {
+        !is_thumb && is_near(key.width(), 1.0) && !is_whole(key.x() - first.x())
+    });
+    if fits.len() > 1 && !is_staggered {
+        return None;
+    }
+    let (.., places) = fits
+        .into_iter()
+        .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))?;
+
+    let rows = dof.board().rows().map(|row| vec![None; row.len()]);
+    let mut positions = rows.collect::<Vec<_>>();
+    for (pos, place) in places {
+        positions[pos.row()][pos.col()] = Some(place);
+    }
+    Some(positions)
 }
 
 /// Matches the keys of each hand by row, then by finger as far as they stay in the same order.
@@ -186,12 +252,13 @@ fn by_finger(
     keys: &[BoardKey],
     rows: &[Range<usize>],
     dof: &Dof,
-) -> Result<Vec<Vec<Option<usize>>>, ExportError> {
+) -> Result<(Positions, Vec<Pos>), ExportError> {
     let fingering = dof.fingering().rows().collect::<Vec<_>>();
     let mut positions = fingering
         .iter()
         .map(|row| vec![None; row.len()])
         .collect::<Vec<_>>();
+    let mut moved = Vec::new();
 
     for is_right in [false, true] {
         let hand = HandKeys::new(keys, rows, is_right)?;
@@ -219,8 +286,45 @@ fn by_finger(
             let mut row = on_hand(*y);
             row.retain(|(_, finger)| !finger.is_thumb());
 
-            for (key, place) in match_row(&row, places, hand.pinky, |pos| is_used(dof, pos)) {
-                positions[key.row()][key.col()] = Some(place);
+            let is_used = |pos| is_used(dof, pos);
+            let start = best_column(&row, places, hand.pinky, is_used);
+            let mut free = places.clone();
+            let mut left = Vec::new();
+            for (i, (key, finger)) in row.iter().enumerate() {
+                let column = start + i as isize;
+                match place_at(places, hand.pinky, column) {
+                    Some(place) => {
+                        positions[key.row()][key.col()] = Some(place);
+                        free[column as usize] = None;
+                    }
+                    None if is_used(*key) => left.push((*key, *finger)),
+                    None => {}
+                }
+            }
+
+            for (key, finger) in left {
+                let letters = hand.pinky..hand.pinky + HAND_COLUMNS;
+                let inner = letters.end..places.len();
+                let outer = (0..hand.pinky).rev();
+                let columns = match finger.is_pinky() {
+                    true => letters.chain(outer).chain(inner).collect::<Vec<_>>(),
+                    false => letters.chain(inner).chain(outer).collect(),
+                };
+                let is_free = |column: &usize| {
+                    let place = free.get(*column).copied().flatten();
+                    place.is_some_and(|place| {
+                        *column < hand.pinky + HAND_COLUMNS || !hand.thumb.contains(&place)
+                    })
+                };
+                let Some(column) = columns.into_iter().find(is_free) else {
+                    continue;
+                };
+                positions[key.row()][key.col()] = free[column].take();
+                // With an angle mod, the innermost key is what the pinky has on a split keyboard
+                let is_angle_mod = column == hand.pinky && row.iter().all(|(_, f)| !f.is_pinky());
+                if !is_angle_mod {
+                    moved.push(key);
+                }
             }
         }
 
@@ -238,7 +342,7 @@ fn by_finger(
         }
     }
 
-    Ok(positions)
+    Ok((positions, moved))
 }
 
 impl HandKeys {
@@ -264,7 +368,6 @@ impl HandKeys {
         let longest = rows.iter().rev().max_by_key(|row| row.len());
         let columns = longest.into_iter().flatten();
         let columns = columns.map(|key| from_middle(*key)).collect::<Vec<_>>();
-        let pinky = usize::from(columns.len() > HAND_COLUMNS);
 
         let in_columns = |row: &Vec<usize>| {
             let key_in = |column: &f64| {
@@ -273,6 +376,18 @@ impl HandKeys {
             };
             columns.iter().map(key_in).collect::<Vec<_>>()
         };
+
+        // Without the thumb row. Some boards have an extra key next to only one of the rows.
+        let above = &rows[..rows.len().saturating_sub(1)];
+        let is_column = |column: usize| {
+            let keys = above.iter().filter(|row| in_columns(row)[column].is_some());
+            keys.count() > 1
+        };
+        let outer = (0..columns.len()).take_while(|column| !is_column(*column));
+        let outer = outer.count();
+        let whole = (outer..columns.len()).filter(|column| is_column(*column));
+        let pinky = outer + usize::from(whole.count() > HAND_COLUMNS);
+
         // A row below the letters usually doesn't have a key for the inner column of the index finger
         let is_full = |row: &Vec<usize>| {
             let row = in_columns(row);
@@ -326,81 +441,47 @@ impl HandKeys {
     }
 }
 
-/// Keys stay in order, unless there are more keys for a finger than places. That's how the bottom row
-/// of an angle mod gets back in order: its innermost key goes to the pinky.
-fn match_row(
+/// The key in a column that a finger can reach from its home row.
+fn place_at(places: &[Option<usize>], pinky: usize, column: isize) -> Option<usize> {
+    let column = usize::try_from(column).ok()?;
+    let is_reachable = column < pinky + HAND_COLUMNS;
+    places
+        .get(column)
+        .copied()
+        .flatten()
+        .filter(|_| is_reachable)
+}
+
+/// Where to put the first key of a row, so that most keys are for the same finger as on the layout. The
+/// keys after it follow in the same order.
+fn best_column(
     row: &[(Pos, Finger)],
     places: &[Option<usize>],
     pinky: usize,
     is_used: impl Fn(Pos) -> bool,
-) -> Vec<(Pos, usize)> {
-    // Pinky 0 to index 3, for keys and for columns
+) -> isize {
+    // Pinky 0 to index 3
     let finger_of = |finger: Finger| match finger {
         _ if finger.is_pinky() => 0,
         _ if finger.is_ring() => 1,
         _ if finger.is_middle() => 2,
-        _ => 3,
+        _ => 3_usize,
     };
-    let columns = places.len().min(pinky + HAND_COLUMNS);
-    let cost_at = |finger: usize, column: usize| {
-        let other = column.saturating_sub(pinky).min(3);
-        let is_home = column >= pinky && column < pinky + 4;
-        OTHER_FINGER * finger.abs_diff(other) as f64 + if is_home { 0.0 } else { NOT_HOME }
-    };
-    // The key that is furthest from home goes first
-    let cost_without = |key: usize| {
-        let finger = finger_of(row[key].1);
-        let same = |other: &(Pos, Finger)| finger_of(other.1) == finger;
-        let far = match finger {
-            0 => row[key + 1..].iter().filter(|other| same(other)).count(),
-            _ => row[..key].iter().filter(|other| same(other)).count(),
-        };
-        match is_used(row[key].0) {
-            true => NO_PLACE - NOT_HOME * far as f64,
-            false => 0.0,
-        }
+    let cost = |start: isize| {
+        let keys = row.iter().enumerate();
+        let costs = keys
+            .filter(|(_, (key, _))| is_used(*key))
+            .map(|(i, (_, finger))| {
+                let column = start + i as isize;
+                let on_column = (column as usize).saturating_sub(pinky).min(3);
+                place_at(places, pinky, column)
+                    .map_or(NO_PLACE, |_| finger_of(*finger).abs_diff(on_column))
+            });
+        costs.sum::<usize>()
     };
 
-    // The lowest cost for the first keys on the first columns, and the place of each of those keys
-    let mut best = vec![(0.0, Vec::new()); columns + 1];
-    for (key, (_, finger)) in row.iter().enumerate() {
-        let mut next = Vec::<(f64, Vec<Option<usize>>)>::new();
-        for end in 0..=columns {
-            let mut options = vec![(best[end].0 + cost_without(key), &best[end].1, None)];
-            options.extend(
-                (0..end)
-                    .filter(|column| places[*column].is_some())
-                    .map(|column| {
-                        let (cost, before) = &best[column];
-                        (
-                            cost + cost_at(finger_of(*finger), column),
-                            before,
-                            Some(column),
-                        )
-                    }),
-            );
-
-            let lowest = options.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
-            let (cost, before, column) =
-                lowest.expect("there is always the option without a place");
-            next.push((cost, [before.as_slice(), &[column]].concat()));
-        }
-        best = next;
-    }
-
-    let mut chosen = best.pop().expect("there is one more than the columns").1;
-    let free_first = (pinky..columns)
-        .chain((0..pinky).rev())
-        .chain(columns..places.len());
-    let free = free_first
-        .filter(|column| places[*column].is_some() && !chosen.contains(&Some(*column)))
-        .collect::<Vec<_>>();
-    let without = (0..row.len()).filter(|key| chosen[*key].is_none() && is_used(row[*key].0));
-    for (key, column) in without.collect::<Vec<_>>().into_iter().zip(free) {
-        chosen[key] = Some(column);
-    }
-
-    let keys = row.iter().zip(chosen);
-    keys.filter_map(|((pos, _), column)| Some((*pos, places[column?]?)))
-        .collect()
+    let home = pinky as isize;
+    let starts = -(row.len() as isize)..=(places.len() as isize);
+    let best = starts.min_by_key(|start| (cost(*start), (start - home).abs()));
+    best.unwrap_or(home)
 }
