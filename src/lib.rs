@@ -430,13 +430,7 @@ impl From<DofInternal> for DofIntermediate {
             ),
         };
 
-        let anchor = match &dof.parsed_board {
-            ParseKeyboard::Named(n) => match n.anchor() {
-                a if a == dof.anchor => None,
-                a => Some(a),
-            },
-            _ => None,
-        };
+        let anchor = (dof.anchor != dof.parsed_board.anchor()).then_some(dof.anchor);
 
         let magic = match dof.magic.is_empty() {
             false => Some(dof.magic),
@@ -2260,6 +2254,50 @@ mod tests {
         let dof = with_hold(r#"{ "nav": ["* * ~ esc *"] }"#).unwrap();
         assert_eq!(holds(&dof, "main"), [None, None, None, None, None]);
         assert_eq!(holds(&dof, "nav"), [None, None, None, some("esc"), None]);
+    }
+
+    fn assert_round_trip(json: &str) {
+        let dof = serde_json::from_str::<Dof>(json).unwrap();
+        let saved = serde_json::to_string(&dof).unwrap();
+        assert_eq!(serde_json::from_str::<Dof>(&saved).unwrap(), dof, "{saved}");
+    }
+
+    #[test]
+    fn examples_round_trip() {
+        for json in [
+            include_str!("../example_dofs/aptmak.dof"),
+            include_str!("../example_dofs/buggy.dof"),
+            include_str!("../example_dofs/home_row_mods.dof"),
+            include_str!("../example_dofs/maximal.dof"),
+            include_str!("../example_dofs/minimal_valid.dof"),
+            include_str!("../example_dofs/opal.dof"),
+            include_str!("../example_dofs/us_international.dof"),
+        ] {
+            assert_round_trip(json);
+        }
+    }
+
+    #[test]
+    fn anchor_round_trip() {
+        for (board, anchor) in [
+            (r#""ansi""#, "[0, 0]"),
+            (r#""ansi""#, "[1, 1]"),
+            (r#""ansi""#, "[2, 1]"),
+            (r#""ortho""#, "[1, 0]"),
+            (r#"["k k k", "k k k"]"#, "[0, 0]"),
+            (r#"["k k k", "k k k"]"#, "[1, 1]"),
+            (r#"[["0 0.5"], ["0 1.5", "1 1.5", "2 1.5"]]"#, "[1, 1]"),
+        ] {
+            assert_round_trip(&format!(
+                r#"{{
+                    "name": "Anchor",
+                    "board": {board},
+                    "anchor": {anchor},
+                    "layers": {{ "main": ["a b"] }},
+                    "fingering": ["0 1"]
+                }}"#
+            ));
+        }
     }
 
     #[test]
