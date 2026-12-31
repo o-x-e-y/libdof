@@ -496,6 +496,35 @@ fn rules_with_enter_tab_and_nothing() {
 }
 
 #[test]
+fn words_on_the_shift_layer() {
+    let config = kanata(
+        r#"{
+            "name": "Shift",
+            "board": "ansi",
+            "layers": { "main": ["a qu &mgc ~ spc"], "shift": ["A Qu, * ! x"] },
+            "magic": { "mgc": { "u": "e", ",": "a", "!": "a", "x": "e" } },
+            "fingering": ["0 1 2 3 4"]
+        }"#,
+    );
+    assert_eq!(config.lost, Vec::<String>::new());
+
+    let shifted = |key| {
+        let press = vec![("lsft", KeyValue::Press)];
+        [press, tap(key).to_vec(), vec![("lsft", KeyValue::Release)]].concat()
+    };
+    for (key, expected) in [("w", "Qu,a"), ("r", "!a"), ("t", "xe")] {
+        let events = [shifted(key), tap("e").to_vec()].concat();
+        assert_eq!(simulate(&config.text, &events), expected);
+    }
+    assert_eq!(type_keys(&config.text, "w e r t"), "que ");
+
+    // Shift still works for what comes after it
+    let mut events = shifted("w");
+    events.splice(3.., [tap("q").to_vec(), tap("q").to_vec()].concat());
+    assert_eq!(simulate(&config.text, &events), "Qu,AA");
+}
+
+#[test]
 fn shift_works_for_words_and_accents() {
     let config = kanata(
         r#"{

@@ -326,6 +326,7 @@ impl Exporter<'_> {
             })
             .collect::<Vec<_>>();
 
+        let is_nothing = |key: &Key| matches!(key, Key::Empty | Key::Transparent);
         for (y, row) in dof.layers()[name].rows().enumerate() {
             for (x, key) in row.iter().enumerate() {
                 let pos = Pos::new(y, x);
@@ -335,7 +336,8 @@ impl Exporter<'_> {
                     // An empty spot on the main layer is usually a key the layout is not about
                     _ if is_main
                         && hold.is_none()
-                        && matches!(key, Key::Empty | Key::Transparent) => {}
+                        && is_nothing(key)
+                        && dof.shift_layer().get_key(pos).is_ok_and(is_nothing) => {}
                     // Transparent keys in kanata include the hold of the main layer
                     Some((y, x)) if key.is_transparent() && hold == dof.hold("main", pos) => {
                         rows[y][x] = "_".into();
@@ -374,7 +376,7 @@ impl Exporter<'_> {
         }
 
         let action = match key {
-            Key::Transparent => return "XX".into(),
+            Key::Transparent => "XX".into(),
             key => self.action(layer, key),
         };
         let shifted = dof.shift_layer().get_key(pos).unwrap_or(key);
@@ -516,9 +518,12 @@ impl Exporter<'_> {
     fn unshifted(&self) -> impl Iterator<Item = char> {
         let main = self.dof.main_layer().keys();
         main.zip(self.dof.shift_layer().keys())
-            .filter(|(key, shifted)| key.is_char() && **shifted != key.shifted())
-            .filter_map(|(_, shifted)| shifted.char_output())
-            .filter(|c| matches!(us_key(*c), Some((_, false))))
+            .filter(|(key, shifted)| **shifted != key.shifted())
+            .flat_map(|(_, shifted)| match shifted {
+                Key::Word(text) => text.chars().collect(),
+                key => Vec::from_iter(key.char_output()),
+            })
+            .filter(|c| *c != ' ' && matches!(us_key(*c), Some((_, false))))
     }
 
     /// Types a character of the main layer, or what's in its place on the shift layer.
@@ -547,7 +552,18 @@ impl Exporter<'_> {
     fn with_shift(&mut self, plain: String, shifted: &Key) -> String {
         let shifted = match shifted {
             Key::Empty => "XX".into(),
-            Key::Word(text) => self.type_text(text),
+            Key::Word(text) => {
+                let keys = text.chars().flat_map(|c| match us_key(c) {
+                    Some((key, false)) if key != ' ' => {
+                        vec![
+                            format!("(unshift {})", key_name(key)),
+                            self.marker(c).into(),
+                        ]
+                    }
+                    _ => self.keys(c),
+                });
+                format!("(macro {})", keys.collect::<Vec<_>>().join(" "))
+            }
             Key::Char(c) => match us_key(*c) {
                 // Shift is already held
                 Some((key, true)) => key.into(),
