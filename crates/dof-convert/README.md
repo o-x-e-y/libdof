@@ -79,13 +79,17 @@ assert!(result.lost.is_empty());
 
 - The config is for a system that is set to US qwerty.
 - Layouts on boards other than ANSI and ISO are put on the letter keys of an ANSI keyboard.
-- Empty spots on the main layer keep what's on the keyboard there.
+- Empty spots on the main layer keep what's on the keyboard there, unless the shift layer has something.
 - Dead keys are left out.
 - Only time decides whether a key is held, so fast rolls don't become a hold. How long that takes and how
   long one-shot keys wait is at the top of the file. Holding a key right after tapping it repeats the tap.
 - Characters that aren't on a US keyboard use kanata's `unicode`, which doesn't work in every
   application, and on Wayland maybe not at all.
 - If two keys type the same character, the second one does nothing while the first is still down.
+- A repeat key presses the last key again without shift, so after `!` it types `1`. After a character that
+  isn't on a US keyboard it does nothing.
+- Words are typed in capitals while shift is held, unless there's something else on the shift layer.
+- The same keys can only be used for one combo, also on different layers. The main layer goes first.
 
 The key names come from `kanata-parser`, and every config is loaded with it before it's returned. That
 crate is licensed under LGPL-3.0, unlike the code here.
