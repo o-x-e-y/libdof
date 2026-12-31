@@ -154,8 +154,9 @@ impl Dof {
     ///
     /// A character on a hold moves along with its key, and everything else on a hold stays in place.
     /// This returns an error if the character can't move, because there is something else on the
-    /// other hold or because the other key is on a different layer. Swapping a key that doesn't exist
-    /// is an error too, even with itself. After an error the layout is the same as before.
+    /// other hold or because the other key is on a different layer. The same goes for a character that
+    /// an adaptive swap or dead key needs on the main layer. Swapping a key that doesn't exist is an
+    /// error too, even with itself. After an error the layout is the same as before.
     ///
     /// A generated shift layer follows the main layer, until one of its own keys is swapped. From then
     /// on it's a normal layer, which is also saved.
@@ -191,6 +192,18 @@ impl Dof {
         if moves_hold && !(layer_name1 == layer_name2 && can_move(&hold1) && can_move(&hold2)) {
             let hold = if hold1.is_char() { hold1 } else { hold2 };
             return Err(DE::HoldCantMove(hold.to_string()).into());
+        }
+
+        // Otherwise the layout can't be loaded after saving it
+        if layer_name1 != layer_name2 {
+            let mut swapped = DofIntermediate::from(self.0.clone());
+            for (layer, pos, key) in [(&layer_name1, pos1, &key2), (&layer_name2, pos2, &key1)] {
+                if let Some(layer) = swapped.layers.get_mut(layer) {
+                    layer.set_key(pos, key.clone())?;
+                }
+            }
+            swapped.validate_adaptive(swapped.main_layer()?)?;
+            swapped.validate_dead(swapped.main_layer()?)?;
         }
 
         // Everything that can fail is above this, so that an error leaves the layout as it was
@@ -318,6 +331,42 @@ mod tests {
             let mut swapped = dof.clone();
             assert!(swapped.swap(key1, key2).is_err());
             assert_eq!(swapped, dof);
+        }
+    }
+
+    #[test]
+    fn swap_keeps_what_rules_need_on_the_main_layer() {
+        let dof = serde_json::from_str::<Dof>(
+            r#"{
+                "name": "Rules",
+                "board": "ansi",
+                "layers": { "main": ["e o a x"], "nav": ["1 2 3 4"] },
+                "adaptive": { "u": ["e o"] },
+                "dead": { "acc": { "a": "à" } }
+            }"#,
+        )
+        .expect("couldn't parse json");
+
+        for (col, error) in [
+            (0, DE::AdaptiveKeyNotFound("u".into(), "e".into())),
+            (2, DE::DeadTriggerNotFound("acc".into(), "a".into())),
+        ] {
+            for layer in ["nav", "shift"] {
+                let mut swapped = dof.clone();
+                let result = swapped.swap(("main", (0, col)), (layer, (0, 3)));
+                assert_eq!(result.unwrap_err().to_string(), error.to_string());
+                assert_eq!(swapped, dof);
+            }
+        }
+
+        for (key1, key2) in [
+            (("main", (0, 3)), ("nav", (0, 0))),
+            (("main", (0, 0)), ("main", (0, 2))),
+        ] {
+            let mut swapped = dof.clone();
+            swapped.swap(key1, key2).unwrap();
+            let json = serde_json::to_string(&swapped).unwrap();
+            assert_eq!(serde_json::from_str::<Dof>(&json).unwrap(), swapped);
         }
     }
 
