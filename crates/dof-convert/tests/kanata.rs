@@ -111,6 +111,8 @@ fn simulate(config: &str, events: &[(&str, KeyValue)]) -> String {
                     "Slash" => '/',
                     "SColon" => ';',
                     "Minus" => '-',
+                    "Enter" => '\n',
+                    "Tab" => '\t',
                     name if name.starts_with("Kb") => name.chars().last().unwrap(),
                     name if name.len() == 1 => name.to_lowercase().chars().next().unwrap(),
                     name => panic!("unexpected output {name}"),
@@ -393,6 +395,20 @@ fn keys_the_layout_does_not_mention_stay() {
 
     assert!(config.contains("lctl lmet lalt spc r "), "{config}");
     assert_eq!(type_keys(&config, "q ralt p"), "erp");
+}
+
+#[test]
+fn numbers_in_words() {
+    let config = kanata(
+        r#"{
+            "name": "Numbers",
+            "board": "ansi",
+            "layers": { "main": ["a &mgc 2nd v12"] },
+            "magic": { "mgc": { "a": "0b1" } },
+            "fingering": ["0 1 2 3"]
+        }"#,
+    );
+    assert_eq!(type_keys(&config.text, "q w e r"), "a0b12ndv12");
 }
 
 #[test]

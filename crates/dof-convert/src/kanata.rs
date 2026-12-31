@@ -485,7 +485,10 @@ impl Exporter<'_> {
 
     fn type_text(&mut self, text: &str) -> String {
         let keys = text.chars().flat_map(|c| self.keys(c));
-        format!("(macro {})", keys.collect::<Vec<_>>().join(" "))
+        format!(
+            "(macro {})",
+            keys.map(in_macro).collect::<Vec<_>>().join(" ")
+        )
     }
 
     /// Characters on the shift layer that are typed without shift.
@@ -716,6 +719,14 @@ fn alias_name(c: char) -> String {
     match c {
         '(' | ')' | '"' | ';' => format!("u{:x}", c as u32),
         c => c.into(),
+    }
+}
+
+/// Just a number is a delay in a macro.
+fn in_macro(key: String) -> String {
+    match key.parse::<u8>() {
+        Ok(digit) => format!("Digit{digit}"),
+        Err(_) => key,
     }
 }
 
