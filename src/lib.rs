@@ -485,7 +485,7 @@ enum DofErrorInner {
     IncompatibleLayerShapes(Vec<String>),
     #[error("The layer shapes do not match the fingering shape")]
     IncompatibleFingeringShape,
-    #[error("The provided layout + anchor don't fit within the given fingering")]
+    #[error("The provided layout + anchor don't fit on the board")]
     LayoutDoesntFit,
     #[error("The anchor provided is bigger than the layout it is used for")]
     AnchorBiggerThanLayout,
@@ -692,6 +692,10 @@ pub trait Keyboard {
             .iter()
             .map(|r| r.get(offset_x..).ok_or(DErr::AnchorBiggerThanLayout.into()))
             .collect::<Result<Vec<_>>>()?;
+
+        if desired_shape.row_count() > anchor_resized.len() {
+            return Err(DErr::LayoutDoesntFit.into());
+        }
 
         anchor_resized
             .into_iter()
@@ -2299,6 +2303,31 @@ mod tests {
                 }}"#
             ));
         }
+    }
+
+    #[test]
+    fn layouts_with_too_many_rows() {
+        let load = |board: &str, fingering: &str| {
+            let json = format!(
+                r#"{{
+                    "name": "Rows",
+                    "board": {board},
+                    "layers": {{ "main": ["a b", "c d", "e f", "g h", "i j"] }},
+                    "fingering": {fingering}
+                }}"#
+            );
+            serde_json::from_str::<Dof>(&json).map_err(|e| e.to_string())
+        };
+        let error = Err(DErr::LayoutDoesntFit.to_string());
+        let explicit = r#"["0 1", "0 1", "0 1", "0 1", "0 1"]"#;
+
+        assert_eq!(load(r#""ansi""#, r#""angle""#), error);
+        assert_eq!(load(r#""ortho""#, r#""traditional""#), error);
+        assert_eq!(load(r#""ortho""#, explicit), error);
+        assert_eq!(load(r#"["k k", "k k", "k k", "k k"]"#, explicit), error);
+
+        let dof = load(r#"["k k", "k k", "k k", "k k", "k k"]"#, explicit).unwrap();
+        assert_eq!(dof.keys().len(), 20);
     }
 
     #[test]
