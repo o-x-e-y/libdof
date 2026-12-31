@@ -199,25 +199,26 @@ impl Dof {
                 hold.set_key(pos2, hold1)?;
             }
         } else {
-            let mut layer1 = self
-                .0
+            // Check both layers and positions before changing either key.
+            let layer1 = self
+                .layer(&layer_name1)
+                .ok_or_else(|| DE::LayerDoesntExist(layer_name1.clone()))?;
+            let layer2 = self
+                .layer(&layer_name2)
+                .ok_or_else(|| DE::LayerDoesntExist(layer_name2.clone()))?;
+            let key1 = layer1.get_key(pos1)?.clone();
+            let key2 = layer2.get_key(pos2)?.clone();
+
+            self.0
                 .layers
-                .remove(&layer_name1)
-                .ok_or(DE::LayerDoesntExist(layer_name1.clone()))?;
-
-            let mut layer2 = self
-                .0
+                .get_mut(&layer_name1)
+                .ok_or(DE::LayerDoesntExist(layer_name1))?
+                .set_key(pos1, key2)?;
+            self.0
                 .layers
-                .remove(&layer_name2)
-                .ok_or(DE::LayerDoesntExist(layer_name2.clone()))?;
-
-            let key1 = layer1.get_key_mut(pos1)?;
-            let key2 = layer2.get_key_mut(pos2)?;
-
-            std::mem::swap(key1, key2);
-
-            self.0.layers.insert(layer_name1, layer1);
-            self.0.layers.insert(layer_name2, layer2);
+                .get_mut(&layer_name2)
+                .ok_or(DE::LayerDoesntExist(layer_name2))?
+                .set_key(pos2, key1)?;
         }
 
         Ok(())
@@ -302,11 +303,44 @@ mod tests {
             .swap(swap1.clone(), swap2.clone())
             .expect("couldn't swap because");
 
+        assert_eq!(
+            minimal_clone.shift_layer().get_key(swap1.pos),
+            minimal_json.main_layer().get_key(swap2.pos)
+        );
+        assert_eq!(
+            minimal_clone.main_layer().get_key(swap2.pos),
+            minimal_json.shift_layer().get_key(swap1.pos)
+        );
+
         minimal_clone
             .swap(swap1, swap2)
             .expect("couldn't swap because");
 
         assert_eq!(minimal_json, minimal_clone);
+    }
+
+    #[test]
+    fn failed_swap_preserves_layers() {
+        let original = serde_json::from_str::<Dof>(MINIMAL).expect("couldn't parse json");
+        let main = ("main", (0, 0));
+        let shift = ("shift", (0, 0));
+        let missing = ("missing", (0, 0));
+
+        for (first, second, error) in [
+            (missing, shift, DE::LayerDoesntExist("missing".into())),
+            (main, missing, DE::LayerDoesntExist("missing".into())),
+            (("main", (0, 10)), shift, DE::InvalidPosition(0, 10)),
+            (main, ("shift", (9, 9)), DE::InvalidPosition(9, 9)),
+            (
+                ("main", (9, 9)),
+                missing,
+                DE::LayerDoesntExist("missing".into()),
+            ),
+        ] {
+            let mut dof = original.clone();
+            assert_eq!(dof.swap(first, second), Err(error.into()));
+            assert_eq!(dof, original, "failed swap of {first:?} and {second:?}");
+        }
     }
 
     #[test]
