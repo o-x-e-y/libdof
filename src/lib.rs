@@ -395,6 +395,9 @@ impl TryFrom<DofIntermediate> for DofInternal {
 
 impl From<DofInternal> for DofIntermediate {
     fn from(mut dof: DofInternal) -> DofIntermediate {
+        // Before removing the shift layer, because it can have combos even if it's generated
+        let combos = dof.combos.into_parse_combos(&dof.layers);
+
         if dof.has_generated_shift {
             dof.layers.remove("shift");
         }
@@ -451,8 +454,6 @@ impl From<DofInternal> for DofIntermediate {
             false => Some(dof.hold),
             true => None,
         };
-
-        let combos = dof.combos.into_parse_combos(&dof.layers);
 
         DofIntermediate {
             name: dof.name,
@@ -2295,6 +2296,26 @@ mod tests {
                     "anchor": {anchor},
                     "layers": {{ "main": ["a b"] }},
                     "fingering": ["0 1"]
+                }}"#
+            ));
+        }
+    }
+
+    #[test]
+    fn combos_round_trip() {
+        for (layer, combo) in [
+            ("main", "a x"),
+            ("main", "e e-2"),
+            ("main", "e-2 e-3"),
+            ("main", "x-2-1 x-2"),
+            ("shift", "A E-3"),
+        ] {
+            assert_round_trip(&format!(
+                r#"{{
+                    "name": "Combos",
+                    "board": "ansi",
+                    "layers": {{ "main": ["a e", "x x-2 e x", "e"] }},
+                    "combos": {{ "{layer}": {{ "{combo}": "y" }} }}
                 }}"#
             ));
         }
