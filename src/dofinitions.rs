@@ -465,6 +465,8 @@ where
             },
             _ if let Some(one_shot) = s
                 .strip_prefix('!')
+                // Reading them one at a time overflows the stack
+                .filter(|held| !held.starts_with('!'))
                 .map(Key::from)
                 .and_then(self::OneShot::new) =>
             {
@@ -726,6 +728,12 @@ mod tests {
         for word in ["!=", "!!", "!a", "!@", "!esc", "!rpt", "!word", "!!sft"] {
             assert_eq!(Key::from(word), Key::Word(word.into()));
         }
+    }
+
+    #[test]
+    fn long_word_of_exclamation_marks() {
+        let word = "!".repeat(100_000) + "sft";
+        assert_eq!(Key::from(&word), Key::Word(word));
     }
 
     #[test]
