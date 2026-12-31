@@ -208,7 +208,7 @@ impl DescriptiveKey {
         libdof::Finger::from(self.finger).is_on_left_hand()
     }
 
-    /// Check if the key is on left hand, including left thumb.
+    /// Check if the key is on right hand, including right thumb.
     pub fn is_on_right_hand(&self) -> bool {
         libdof::Finger::from(self.finger).is_on_right_hand()
     }

@@ -400,7 +400,7 @@ impl From<PhysicalKeyboard> for ParseKeyboard {
 
 /// Abstraction over the way an actual .dof file is allowed to represent a physical keyboard for a
 /// specific layout. Has three different ways of doing so.
-/// * `Named`: a [`KeyboardType`](crate::KeyboardType) name. If a custom name is provided,
+/// * `Named`: a [`FormFactor`] name. If a custom name is provided,
 /// the `Dof` can likely not be parsed.
 /// * `Relative`: a [`RelativeKeyboard`](crate::keyboard::RelativeKeyboard),
 /// * `Full`: a [`PhysicalKeyboard`](crate::keyboard::PhysicalKeyboard), which is what is converted
@@ -412,7 +412,7 @@ impl From<PhysicalKeyboard> for ParseKeyboard {
     expecting = "expected the name of a board like `ansi`, rows like `k 2k 1 k`, or rows with a position like `1 2.5` for each key"
 )]
 pub enum ParseKeyboard {
-    /// * `Named`: a [`KeyboardType`](crate::KeyboardType) name. If a custom name is provided,
+    /// * `Named`: a [`FormFactor`] name. If a custom name is provided,
     /// the `Dof` can likely not be parsed.
     Named(#[serde_as(as = "DisplayFromStr")] FormFactor),
     // NamedAnchor(NamedKeyboard),

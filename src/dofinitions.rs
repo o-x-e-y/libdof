@@ -247,7 +247,7 @@ impl OneShot {
 ///       implementation itself,
 ///     - `Key::Layer` if it leads with an `@`.
 ///     - `Key::OneShot` if it leads with a `!`, followed by shift, ctrl, alt, meta or a layer key,
-///     - `Key::Word` with its first character removed if it starts with `#`, `\\#` or`\\@`,
+///     - `Key::Word` with its first character removed if it starts with `#`, `\\#`, `\\@` or `\\&`,
 ///     - `Key::Word` otherwise.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
@@ -569,6 +569,11 @@ pub enum FormFactor {
 
 impl FormFactor {
     /// Get the shape of a certain keyboard type.
+    ///
+    /// # Panics
+    ///
+    /// If the form factor is [`Custom`](Self::Custom), which every board without a name has. Use
+    /// [`Dof::shape`](crate::Dof::shape) for the shape of a layout.
     pub fn shape(&self) -> Shape {
         self.fingering(&NamedFingering::Traditional)
             .unwrap()

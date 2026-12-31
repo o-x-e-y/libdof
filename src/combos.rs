@@ -64,7 +64,7 @@ impl std::fmt::Display for ComboKey {
 keyboard_conv!(ComboKey, ComboKeyStrAsRow);
 
 /// Structure to store combos for a layout. Contains a map with layer names, where each layer
-/// contains a map from a `Vec` of [`ComboKey`](crate::ComboKey)s to a single `Key`.
+/// contains a map from a `Vec` of [`ComboKey`]s to a single `Key`.
 #[serde_as]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ParseCombos(

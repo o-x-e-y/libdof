@@ -58,12 +58,12 @@ impl Dof {
         &self.0.authors
     }
 
-    /// Get the [`KeyboardType`](crate::dofinitions::KeyboardType) of the layout.
+    /// Get the [`FormFactor`] of the layout.
     pub const fn board(&self) -> &PhysicalKeyboard {
         &self.0.board
     }
 
-    /// Get the [`KeyboardType`](crate::dofinitions::KeyboardType) of the layout. `Custom::("")`
+    /// Get the [`FormFactor`] of the layout. `Custom::("")`
     /// if a custom physical keyboard was provided.
     pub fn form_factor(&self) -> FormFactor {
         match &self.0.parsed_board {
@@ -235,7 +235,7 @@ impl Dof {
             .collect()
     }
 
-    /// Returns a [`DofInner`] which has public fields. This is useful for converting to/from your
+    /// Returns a [`DofInternal`] which has public fields. This is useful for converting to/from your
     /// own layout data types.
     pub fn into_inner(self) -> DofInternal {
         self.0
@@ -576,7 +576,7 @@ use DofErrorInner as DErr;
 
 type Result<T> = std::result::Result<T, DofError>;
 
-/// The main error struct of the library. Internally it uses a Box containing [`DofErrorInner`](crate::DofErrorInner)
+/// The main error struct of the library. Internally it uses a Box containing `DofErrorInner`
 /// to save space.
 #[derive(Debug, Error, PartialEq)]
 #[error("{0}")]
@@ -892,7 +892,7 @@ impl<'a> DescriptiveKey<'a> {
         self.finger.is_on_left_hand()
     }
 
-    /// Check if the key is on left hand, including left thumb.
+    /// Check if the key is on right hand, including right thumb.
     pub const fn is_on_right_hand(&self) -> bool {
         self.finger.is_on_right_hand()
     }
@@ -988,7 +988,7 @@ impl DofIntermediate {
 
     /// If not provided, will generate a default shift layer with some sane defaults. This is useful
     /// if your shift layer isn't doing anything special. The defaults are:
-    /// * Letters are uppercased, unless their uppercase version spans multiple characters,
+    /// * Letters are uppercased. If that gives multiple characters it becomes a word, so `ß` becomes `SS`,
     /// * Symbols and numbers are given their qwerty uppercase. This means that `7` becomes `&`, `'`
     ///   becomes `"`, `[` becomes `{`, etc,
     /// * Special keys become Transparent.
