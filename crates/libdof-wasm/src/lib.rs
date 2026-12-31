@@ -1,6 +1,7 @@
 mod adaptive;
 mod combos;
 mod data_types;
+mod dead;
 mod keyboard;
 mod layer;
 mod magic;
@@ -15,6 +16,7 @@ use wasm_bindgen::prelude::*;
 use adaptive::*;
 use combos::*;
 use data_types::*;
+use dead::*;
 use keyboard::*;
 use layer::*;
 use magic::*;
@@ -149,6 +151,33 @@ impl Dof {
     /// Returns the adaptive swaps as an `Adaptive` class instance.
     pub fn adaptive(&self) -> Adaptive {
         Adaptive(self.0.adaptive().clone())
+    }
+
+    /// Returns the dead keys as a `Dead` class instance.
+    pub fn dead(&self) -> Dead {
+        Dead(self.0.dead().clone())
+    }
+
+    /// Returns every way to type a character with a dead key on the layout, as a
+    /// `{ label: string, keys: Key[] }[]` with the label of the dead key and the keys pressed after it.
+    pub fn dead_sequences(&self, output: char) -> JsValue {
+        let sequences = self
+            .0
+            .dead_sequences(output)
+            .into_iter()
+            .map(|(label, keys)| DeadSequence {
+                label,
+                keys: keys.into_iter().map(Key::from).collect(),
+            })
+            .collect::<Vec<_>>();
+
+        serde_wasm_bindgen::to_value(&sequences).unwrap()
+    }
+
+    /// Returns what the key at `(row, col)` does while it's held as a `Key`, or `undefined` if that's
+    /// the same as when it's tapped.
+    pub fn hold(&self, layer: &str, row: usize, col: usize) -> Option<Key> {
+        self.0.hold(layer, (row, col)).cloned().map(Key::from)
     }
 
     /// Returns the combos as a `Record<string, ComboEntry[]>`.
@@ -287,16 +316,5 @@ mod tests {
     #[test]
     fn parse_intermediate_accepts_minimal_parsable() {
         assert!(DofIntermediate::new(MINIMAL_PARSABLE).is_ok());
-    }
-
-    #[test]
-    fn rejects_invalid_json() {
-        assert!(Dof::new("not json").is_err());
-        assert!(DofIntermediate::new("not json").is_err());
-    }
-
-    #[test]
-    fn rejects_incomplete_dof() {
-        assert!(Dof::new(r#"{"name":"test"}"#).is_err());
     }
 }

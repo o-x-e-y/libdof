@@ -23,6 +23,8 @@
             pkg-config
             wasm-pack
             bun
+            go
+            udev
           ];
         };
       }

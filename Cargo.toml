@@ -1,10 +1,10 @@
 [workspace]
-members = [".", "crates/libdof-wasm"]
+members = [".", "crates/dof-convert", "crates/libdof-wasm"]
 resolver = "2"
 
 [package]
 name = "libdof"
-version = "0.26.0"
+version = "0.28.0"
 edition = "2024"
 authors = ["Oxey", "Asya"]
 description = ".dof file protocol, a keyboard layout format specification"

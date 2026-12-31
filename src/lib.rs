@@ -3,6 +3,7 @@
 
 pub mod adaptive;
 pub mod combos;
+pub mod dead;
 pub mod dofinitions;
 pub mod interaction;
 pub mod keyboard;
@@ -12,6 +13,7 @@ pub mod prelude;
 
 use adaptive::Adaptive;
 use combos::{Combos, ParseCombos};
+use dead::{Dead, DeadKey};
 use interaction::{KeyPos, Pos};
 use keyboard::{ParseKeyboard, PhysicalKey, PhysicalKeyboard};
 use magic::Magic;
@@ -150,6 +152,59 @@ impl Dof {
         &self.0.adaptive
     }
 
+    /// Get the [`Dead`] keys defined on this layout.
+    pub fn dead(&self) -> &Dead {
+        &self.0.dead
+    }
+
+    /// Get every way to type a character with a dead key, as the label of a dead key and the keys to
+    /// press after it. Only dead keys on one of the layers are included, so not ones that can only be
+    /// reached through another dead key.
+    ///
+    /// Shift is only used for the last key, and only if it makes a difference.
+    pub fn dead_sequences(&self, output: char) -> Vec<(&str, Vec<Key>)> {
+        self.dead()
+            .labels()
+            .filter(|label| {
+                self.layers()
+                    .values()
+                    .flat_map(Layer::keys)
+                    .any(|k| k.magic_label() == Some(label))
+            })
+            .flat_map(|label| {
+                let sequences = self.dead().sequences(label, output);
+                sequences.into_iter().map(move |keys| (label, keys))
+            })
+            .collect()
+    }
+
+    /// Get what keys do while they're held, for each layer that specifies it. Use
+    /// [`hold`](Self::hold) to look up a specific key.
+    pub fn holds(&self) -> &BTreeMap<String, Layer> {
+        &self.0.hold
+    }
+
+    /// Get what a key does while it's held, if that's something else than when it's tapped.
+    ///
+    /// Holds from the main layer also work while shift is held, and for transparent keys on other
+    /// layers.
+    pub fn hold(&self, layer: &str, pos: impl Into<Pos>) -> Option<&Key> {
+        let pos = pos.into();
+
+        if layer == "main" || layer == "shift" {
+            let hold = self.holds().get("main")?.get_key(pos).ok()?;
+            return (!hold.is_empty()).then_some(hold);
+        }
+
+        // Without a hold of its own, a transparent key does everything that the main layer does
+        let holds = self.holds().get(layer).or_else(|| self.layer(layer))?;
+        match holds.get_key(pos).ok()? {
+            Key::Transparent => self.hold("main", pos),
+            hold if self.holds().contains_key(layer) && !hold.is_empty() => Some(hold),
+            _ => None,
+        }
+    }
+
     /// Get the [`Combos`] defined on this layout.
     pub fn combos(&self) -> &Combos {
         &self.0.combos
@@ -232,6 +287,10 @@ pub struct DofInternal {
     pub magic: Magic,
     /// The [`Adaptive`] swaps of the layout.
     pub adaptive: Adaptive,
+    /// The [`Dead`] keys of the layout.
+    pub dead: Dead,
+    /// What keys do while they're held, for each layer that specifies it.
+    pub hold: BTreeMap<String, Layer>,
     /// The [`Combos`] on this layout.
     pub combos: Combos,
     /// The fingering of the keyboard, which specifies for each coordinate which finger is supposed
@@ -253,6 +312,8 @@ impl TryFrom<DofIntermediate> for DofInternal {
         inter.validate_layer_keys(main_layer)?;
         inter.validate_layer_shapes(main_layer)?;
         inter.validate_adaptive(main_layer)?;
+        inter.validate_dead(main_layer)?;
+        inter.validate_hold(main_layer)?;
 
         let explicit_fingering = inter.explicit_fingering(main_layer)?;
         let implicit_fingering = match inter.fingering.clone().unwrap_or_default() {
@@ -306,6 +367,8 @@ impl TryFrom<DofIntermediate> for DofInternal {
 
         let magic = inter.magic.unwrap_or_default();
         let adaptive = inter.adaptive.unwrap_or_default();
+        let dead = inter.dead.unwrap_or_default();
+        let hold = inter.hold.unwrap_or_default();
 
         Ok(DofInternal {
             name: inter.name,
@@ -320,6 +383,8 @@ impl TryFrom<DofIntermediate> for DofInternal {
             anchor,
             magic,
             adaptive,
+            dead,
+            hold,
             combos,
             fingering: explicit_fingering,
             fingering_name: implicit_fingering,
@@ -383,6 +448,16 @@ impl From<DofInternal> for DofIntermediate {
             true => None,
         };
 
+        let dead = match dof.dead.keys().values().all(DeadKey::is_empty) {
+            false => Some(dof.dead),
+            true => None,
+        };
+
+        let hold = match dof.hold.is_empty() {
+            false => Some(dof.hold),
+            true => None,
+        };
+
         let combos = dof.combos.into_parse_combos(&dof.layers);
 
         DofIntermediate {
@@ -397,6 +472,8 @@ impl From<DofInternal> for DofIntermediate {
             anchor,
             magic,
             adaptive,
+            dead,
+            hold,
             combos,
             fingering,
         }
@@ -439,6 +516,34 @@ enum DofErrorInner {
     AdaptiveKeyNotFound(String, String),
     #[error("Key '{1}' in the adaptive swaps after '{0}' is on the main layer more than once")]
     AmbiguousAdaptiveKey(String, String),
+
+    #[error("Trigger '{1}' of dead key '{0}' is not a character or space")]
+    InvalidDeadTrigger(String, String),
+    #[error("Trigger '{1}' of dead key '{0}' must be lowercase")]
+    DeadTriggerNotLowercase(String, char),
+    #[error("Trigger '{1}' of dead key '{0}' is not on the main layer")]
+    DeadTriggerNotFound(String, String),
+    #[error("Output '{1}' of dead key '{0}' is not a character, word or dead key")]
+    InvalidDeadOutput(String, String),
+    #[error("Output '{1}' of dead key '{0}' is not in `dead`")]
+    UnknownDeadKey(String, String),
+    #[error("Dead key '{0}' leads back to itself")]
+    DeadKeyCircle(String),
+    #[error("Label '{0}' is used for both a magic key and a dead key")]
+    MagicAndDeadLabel(String),
+
+    #[error(
+        "Holds can't be on the shift layer, the ones on the main layer also work while shift is held"
+    )]
+    HoldOnShiftLayer,
+    #[error("Found holds for the layer '{0}', which doesn't exist")]
+    UnknownHoldLayer(String),
+    #[error("The shape of the holds on the layer '{0}' is not the same as the main layer")]
+    IncompatibleHoldShape(String),
+    #[error("Key '{1}' on the layer '{0}' can't be used on a hold")]
+    InvalidHold(String, String),
+    #[error("Can't move '{0}' along with its key, because it's on a hold that can't be swapped")]
+    HoldCantMove(String),
 
     #[error("Couldn't parse Finger from '{0}'")]
     FingerParseError(String),
@@ -840,8 +945,8 @@ impl<'a> DescriptiveKey<'a> {
         self.output.layer_label()
     }
 
-    /// Get the magic key label if the key is of type
-    /// [`Key::Magic`](crate::dofinitions::Key::Magic).
+    /// Get the label if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic). It can be
+    /// of a magic key or a dead key.
     pub fn magic_label(&self) -> Option<&str> {
         self.output.magic_label()
     }
@@ -866,6 +971,8 @@ pub struct DofIntermediate {
     pub anchor: Option<Anchor>,
     pub magic: Option<Magic>,
     pub adaptive: Option<Adaptive>,
+    pub dead: Option<Dead>,
+    pub hold: Option<BTreeMap<String, Layer>>,
     // pub alt_fingerings: Option<Vec<String>>,
     pub combos: Option<ParseCombos>,
     pub fingering: Option<ParsedFingering>,
@@ -895,14 +1002,25 @@ impl DofIntermediate {
     }
 
     /// Validation check to see if the layers the [`Key::Layer`](crate::dofinitions::Key::Layer)
-    /// keys point to layers that actually exist.
+    /// keys on the main layer, on holds and in one-shot keys point to layers that actually exist.
     pub fn validate_layer_keys(&self, main: &Layer) -> Result<()> {
-        let layers_dont_exist = main
+        let holds = self.hold.iter().flat_map(BTreeMap::values);
+        let layer_keys = main
             .keys()
+            .chain(holds.flat_map(Layer::keys))
+            .filter_map(Key::layer_label);
+        let one_shot = self
+            .layers
+            .values()
+            .flat_map(Layer::keys)
             .filter_map(|k| match k {
-                Key::Layer { label: n } if !self.layers.contains_key(n) => Some(n.clone()),
+                Key::OneShot(OneShot::Layer { label }) => Some(label.as_str()),
                 _ => None,
-            })
+            });
+        let layers_dont_exist = layer_keys
+            .chain(one_shot)
+            .filter(|label| !self.layers.contains_key(*label))
+            .map(String::from)
             .collect::<Vec<_>>();
 
         if layers_dont_exist.is_empty() {
@@ -950,6 +1068,67 @@ impl DofIntermediate {
                         );
                     }
                 }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Validation check to see if the labels of dead keys aren't used for magic keys, all their
+    /// triggers except space are on the main layer, and the dead keys they lead to exist and don't
+    /// form a circle.
+    pub fn validate_dead(&self, main: &Layer) -> Result<()> {
+        let Some(dead) = &self.dead else {
+            return Ok(());
+        };
+
+        for (label, key) in dead.keys() {
+            if self.magic.as_ref().is_some_and(|m| m.key(label).is_some()) {
+                return Err(DErr::MagicAndDeadLabel(label.clone()).into());
+            }
+
+            for (trigger, output) in key.rules() {
+                if *trigger != Key::Special(SpecialKey::Space) && !main.keys().any(|k| k == trigger)
+                {
+                    return Err(
+                        DErr::DeadTriggerNotFound(label.clone(), trigger.to_string()).into(),
+                    );
+                }
+                if output.magic_label().is_some_and(|l| dead.key(l).is_none()) {
+                    return Err(DErr::UnknownDeadKey(label.clone(), output.to_string()).into());
+                }
+            }
+
+            if dead.leads_to_itself(label) {
+                return Err(DErr::DeadKeyCircle(label.clone()).into());
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Validation check to see if the holds are on existing layers other than shift, have the same
+    /// shape as the main layer and only contain characters, special keys and layer keys.
+    pub fn validate_hold(&self, main: &Layer) -> Result<()> {
+        for (name, hold) in self.hold.iter().flatten() {
+            if name == "shift" {
+                return Err(DErr::HoldOnShiftLayer.into());
+            }
+            if !self.layers.contains_key(name) {
+                return Err(DErr::UnknownHoldLayer(name.clone()).into());
+            }
+            if hold.shape() != main.shape() {
+                return Err(DErr::IncompatibleHoldShape(name.clone()).into());
+            }
+
+            let is_valid = |key: &Key| match key {
+                Key::Empty | Key::Char(_) | Key::Layer { .. } => true,
+                Key::Special(special) => *special != SpecialKey::Repeat,
+                Key::Transparent => name != "main",
+                Key::Word(_) | Key::Magic { .. } | Key::OneShot(_) => false,
+            };
+            if let Some(key) = hold.keys().find(|key| !is_valid(key)) {
+                return Err(DErr::InvalidHold(name.clone(), key.to_string()).into());
             }
         }
 
@@ -1009,6 +1188,8 @@ mod tests {
             combos: None,
             magic: None,
             adaptive: None,
+            dead: None,
+            hold: None,
         };
 
         let v = DofInternal::try_from(minimal_test);
@@ -1034,6 +1215,8 @@ mod tests {
             combos: None,
             magic: None,
             adaptive: None,
+            dead: None,
+            hold: None,
         };
 
         let dof_minimal = serde_json::from_str::<DofIntermediate>(minimal_json)
@@ -1155,6 +1338,8 @@ mod tests {
             combos: Default::default(),
             magic: Default::default(),
             adaptive: Default::default(),
+            dead: Default::default(),
+            hold: Default::default(),
             fingering: {
                 vec![
                     vec![LP, LR, LM, LI, LI, RI, RI, RM, RR, RP],
@@ -1296,6 +1481,8 @@ mod tests {
             combos: Default::default(),
             magic: Default::default(),
             adaptive: Default::default(),
+            dead: Default::default(),
+            hold: Default::default(),
             fingering: {
                 vec![
                     vec![LP, LR, LM, LI, LI, RI, RI, RM, RR, RP],
@@ -1340,6 +1527,8 @@ mod tests {
             combos: None,
             magic: None,
             adaptive: None,
+            dead: None,
+            hold: None,
         };
 
         let s = serde_json::to_string_pretty(&minimal_test).unwrap();
@@ -1448,7 +1637,9 @@ mod tests {
                         ],
                         vec![
                             Empty,
-                            Empty,
+                            Magic {
+                                label: "acc".into(),
+                            },
                             Magic {
                                 label: "mgc".into(),
                             },
@@ -1703,6 +1894,7 @@ mod tests {
                     rk(1.25),
                 ],
             ])),
+            hold: None,
             combos: Some(ParseCombos(BTreeMap::from([
                 (
                     "main".to_string(),
@@ -1756,6 +1948,18 @@ mod tests {
                     )
                     .unwrap();
                 Some(adaptive)
+            },
+            dead: {
+                let mut acc = DeadKey::new("acc");
+                acc.add_rule(Char('e'), Char('è')).unwrap();
+                acc.add_rule(Char('a'), Char('à')).unwrap();
+                acc.add_rule(Char('r'), Char('é')).unwrap();
+                acc.add_rule(Char('n'), "&grave".into()).unwrap();
+                acc.add_rule(Special(Space), Char('`')).unwrap();
+                let mut grave = DeadKey::new("grave");
+                grave.add_rule(Char('e'), Char('ê')).unwrap();
+                grave.add_rule(Char('w'), Word("word".into())).unwrap();
+                Some(Dead::new(&[acc, grave]))
             },
         };
 
@@ -1819,6 +2023,178 @@ mod tests {
         );
     }
 
+    fn minimal_with_dead(rules: &[(&str, &str, &str)]) -> DofIntermediate {
+        let minimal_json = include_str!("../example_dofs/minimal_valid.dof");
+
+        let mut keys = BTreeMap::new();
+        for &(label, trigger, output) in rules {
+            keys.entry(label)
+                .or_insert_with(|| DeadKey::new(label))
+                .add_rule(trigger.into(), output.into())
+                .unwrap();
+        }
+
+        let mut inter = serde_json::from_str::<DofIntermediate>(minimal_json).unwrap();
+        inter.dead = Some(Dead::new(&keys.into_values().collect::<Vec<_>>()));
+        inter
+    }
+
+    #[test]
+    fn dead_round_trip() {
+        for json in [
+            include_str!("../example_dofs/maximal.dof"),
+            include_str!("../example_dofs/us_international.dof"),
+        ] {
+            let dof = serde_json::from_str::<Dof>(json).expect("couldn't parse dof");
+            let reconvert_json = serde_json::to_string(&dof).unwrap();
+
+            assert!(!dof.dead().is_empty());
+            assert_eq!(
+                serde_json::from_str::<Dof>(&reconvert_json).unwrap().dead(),
+                dof.dead()
+            );
+        }
+    }
+
+    #[test]
+    fn no_dead_field_without_rules() {
+        let mut inter = minimal_with_dead(&[]);
+
+        for dead in [
+            None,
+            Some(Dead::default()),
+            Some(Dead::new(&[DeadKey::new("acc")])),
+        ] {
+            inter.dead = dead;
+            let dof = Dof::from(DofInternal::try_from(inter.clone()).unwrap());
+            assert!(!serde_json::to_string(&dof).unwrap().contains("dead"));
+        }
+    }
+
+    #[test]
+    fn invalid_dead_keys() {
+        let convert = |rules| DofInternal::try_from(minimal_with_dead(rules)).map(|_| ());
+
+        assert_eq!(
+            convert(&[("acc", "é", "è")]),
+            Err(DErr::DeadTriggerNotFound("acc".into(), "é".into()).into())
+        );
+        assert_eq!(convert(&[("acc", " ", "`")]), Ok(()));
+        assert_eq!(
+            convert(&[("acc", "n", "&grave")]),
+            Err(DErr::UnknownDeadKey("acc".into(), "&grave".into()).into())
+        );
+        assert_eq!(
+            convert(&[("acc", "n", "&acc")]),
+            Err(DErr::DeadKeyCircle("acc".into()).into())
+        );
+        assert_eq!(
+            convert(&[("a", "n", "&b"), ("b", "n", "&c"), ("c", "n", "&b")]),
+            Err(DErr::DeadKeyCircle("b".into()).into())
+        );
+        assert_eq!(
+            convert(&[
+                ("a", "n", "&b"),
+                ("a", "m", "&c"),
+                ("b", "n", "&c"),
+                ("c", "e", "è")
+            ]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn label_in_magic_and_dead() {
+        let mut inter = minimal_with_dead(&[("acc", "e", "è")]);
+        inter.magic = Some(Magic::new(&[MagicKey::new("acc")]));
+
+        assert_eq!(
+            DofInternal::try_from(inter),
+            Err(DErr::MagicAndDeadLabel("acc".into()).into())
+        );
+    }
+
+    #[test]
+    fn unknown_label_on_main_layer() {
+        let mut inter = minimal_with_dead(&[("acc", "e", "è")]);
+        let main = inter.layers.get_mut("main").unwrap();
+        main.set_key(Pos::new(0, 0), "&unknown".into()).unwrap();
+
+        assert!(DofInternal::try_from(inter).is_ok());
+    }
+
+    #[test]
+    fn dead_trigger_on_main_layer_twice() {
+        let mut inter = minimal_with_dead(&[("acc", "e", "è")]);
+        let main = inter.layers.get_mut("main").unwrap();
+        main.set_key(Pos::new(0, 0), Key::Char('e')).unwrap();
+
+        assert!(DofInternal::try_from(inter).is_ok());
+    }
+
+    #[test]
+    fn dead_sequences() {
+        use Key::*;
+
+        let maximal_json = include_str!("../example_dofs/maximal.dof");
+        let maximal = serde_json::from_str::<Dof>(maximal_json).unwrap();
+
+        assert_eq!(
+            maximal.dead_sequences('ê'),
+            [("acc", vec![Char('n'), Char('e')])]
+        );
+        assert_eq!(
+            maximal.dead_sequences('Ê'),
+            [("acc", vec![Char('n'), Char('E')])]
+        );
+        assert!(maximal.dead_sequences('e').is_empty());
+    }
+
+    #[test]
+    fn dead_keys_follow_letters() {
+        let maximal_json = include_str!("../example_dofs/maximal.dof");
+        let maximal = serde_json::from_str::<Dof>(maximal_json).unwrap();
+
+        let mut moved = maximal.clone();
+        moved.swap(("main", (1, 3)), ("main", (2, 1))).unwrap();
+        assert_eq!(
+            moved.main_layer().get_key(Pos::new(2, 1)),
+            Ok(&'e'.to_string().into())
+        );
+
+        let json = serde_json::to_string(&moved).unwrap();
+        let moved = serde_json::from_str::<Dof>(&json).unwrap();
+
+        assert_eq!(moved.dead(), maximal.dead());
+        for c in ['è', 'à', 'ê', 'È'] {
+            assert_eq!(moved.dead_sequences(c), maximal.dead_sequences(c));
+        }
+    }
+
+    #[test]
+    fn us_international() {
+        use Key::*;
+
+        let json = include_str!("../example_dofs/us_international.dof");
+        let dof = serde_json::from_str::<Dof>(json).expect("couldn't parse us international");
+
+        for (output, label, key) in [
+            ('è', "grave", Char('e')),
+            ('É', "acute", Char('E')),
+            ('ç', "acute", Char('c')),
+            ('ñ', "tilde", Char('n')),
+            ('Ü', "diaeresis", Char('U')),
+            ('\'', "acute", Special(SpecialKey::Space)),
+            ('~', "tilde", Special(SpecialKey::Space)),
+        ] {
+            assert_eq!(
+                dof.dead().key(label).unwrap().output(&key),
+                Some(Char(output))
+            );
+            assert_eq!(dof.dead_sequences(output), [(label, vec![key])]);
+        }
+    }
+
     #[test]
     fn opal() {
         let opal_json = include_str!("../example_dofs/opal.dof");
@@ -1841,6 +2217,112 @@ mod tests {
         };
         assert_eq!(type_keys("guost"), "guest");
         assert_eq!(type_keys("quete"), "quote");
+    }
+
+    fn with_hold(hold: &str) -> std::result::Result<Dof, String> {
+        let json = format!(
+            r#"{{
+                "name": "Hold",
+                "board": "ansi",
+                "layers": {{ "main": ["a b c d !@nav"], "nav": ["1 * * * *"] }},
+                "hold": {hold},
+                "fingering": ["0 1 2 3 3"]
+            }}"#
+        );
+        serde_json::from_str(&json).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn hold() {
+        let dof = with_hold(r#"{ "main": ["sft ctl x ~ @nav"], "nav": ["~ * ~ esc *"] }"#).unwrap();
+        let holds = |dof: &Dof, layer| {
+            [0, 1, 2, 3, 4].map(|col| dof.hold(layer, (0, col)).map(Key::to_string))
+        };
+        let some = |key: &str| Some(key.to_string());
+
+        let main = [some("sft"), some("ctl"), some("x"), None, some("@nav")];
+        assert_eq!(holds(&dof, "main"), main);
+        assert_eq!(holds(&dof, "shift"), main);
+        assert_eq!(
+            holds(&dof, "nav"),
+            [None, some("ctl"), None, some("esc"), some("@nav")]
+        );
+        assert_eq!(dof.hold("main", (1, 0)), None);
+        assert_eq!(dof.hold("other", (0, 0)), None);
+
+        // Transparent keys do what the main layer does, and that includes their hold
+        let dof = with_hold(r#"{ "main": ["sft ctl x ~ @nav"] }"#).unwrap();
+        assert_eq!(
+            holds(&dof, "nav"),
+            [None, some("ctl"), some("x"), None, some("@nav")]
+        );
+
+        let dof = with_hold(r#"{ "nav": ["* * ~ esc *"] }"#).unwrap();
+        assert_eq!(holds(&dof, "main"), [None, None, None, None, None]);
+        assert_eq!(holds(&dof, "nav"), [None, None, None, some("esc"), None]);
+    }
+
+    #[test]
+    fn hold_round_trip() {
+        for hold in [
+            r#"{ "main": ["sft ctl x ~ @nav"], "nav": ["~ * ~ esc *"] }"#,
+            "{}",
+        ] {
+            let dof = with_hold(hold).unwrap();
+            let json = serde_json::to_string(&dof).unwrap();
+            assert_eq!(serde_json::from_str::<Dof>(&json).unwrap(), dof);
+            assert_eq!(json.contains("hold"), hold != "{}");
+        }
+    }
+
+    #[test]
+    fn invalid_hold() {
+        for (hold, error) in [
+            (r#"{ "shift": ["~ ~ ~ ~ ~"] }"#, DErr::HoldOnShiftLayer),
+            (
+                r#"{ "sym": ["~ ~ ~ ~ ~"] }"#,
+                DErr::UnknownHoldLayer("sym".into()),
+            ),
+            (
+                r#"{ "main": ["~ ~ ~ ~"] }"#,
+                DErr::IncompatibleHoldShape("main".into()),
+            ),
+            (
+                r#"{ "main": ["~ ~ ~ ~ @sym"] }"#,
+                DErr::LayersNotFound(vec!["sym".into()]),
+            ),
+        ] {
+            assert_eq!(with_hold(hold).unwrap_err(), error.to_string());
+        }
+        for key in ["*", "word", "rpt", "&mgc", "!sft"] {
+            let hold = format!(r#"{{ "main": ["~ {key} ~ ~ ~"] }}"#);
+            let error = DErr::InvalidHold("main".into(), key.into());
+            assert_eq!(with_hold(&hold).unwrap_err(), error.to_string());
+        }
+    }
+
+    #[test]
+    fn one_shot_layers_exist() {
+        let json = r#"{
+            "name": "One-shot",
+            "board": "ansi",
+            "layers": { "main": ["a !@nav"], "nav": ["1 !@sym"] },
+            "fingering": ["0 1"]
+        }"#;
+        assert_eq!(
+            serde_json::from_str::<Dof>(json).unwrap_err().to_string(),
+            DErr::LayersNotFound(vec!["sym".into()]).to_string()
+        );
+    }
+
+    #[test]
+    fn home_row_mods() {
+        let json = include_str!("../example_dofs/home_row_mods.dof");
+        let dof = serde_json::from_str::<Dof>(json).expect("couldn't parse home row mods");
+
+        assert_eq!(dof.hold("main", (1, 3)), Some(&"sft".into()));
+        assert_eq!(dof.hold("main", (3, 2)), Some(&"@num".into()));
+        assert!(dof.main_layer().keys().any(Key::is_one_shot));
     }
 
     #[test]

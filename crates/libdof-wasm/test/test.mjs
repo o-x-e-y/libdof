@@ -32,6 +32,7 @@ const minimalParsable = readFileSync(resolve(exampleDofs, "minimal_parsable.dof"
 const maximal = readFileSync(resolve(exampleDofs, "maximal.dof"), "utf8");
 const aptmak = readFileSync(resolve(exampleDofs, "aptmak.dof"), "utf8");
 const opal = readFileSync(resolve(exampleDofs, "opal.dof"), "utf8");
+const homeRowMods = readFileSync(resolve(exampleDofs, "home_row_mods.dof"), "utf8");
 
 // ---------------------------------------------------------------------------
 console.log("Dof – construction & errors");
@@ -516,6 +517,70 @@ test("invalid adaptive swaps throw", () => {
 });
 
 // ---------------------------------------------------------------------------
+console.log("\nDof – dead (maximal)");
+
+test("dead().labels(), len() and is_empty()", () => {
+  const dead = new Dof(maximal).dead();
+  assert(dead.labels().join() === "acc,grave", `unexpected labels: ${dead.labels()}`);
+  assert(dead.len() === 2);
+  assert(!dead.is_empty());
+  assert(new Dof(minimalValid).dead().is_empty());
+});
+
+test("dead().key() returns a DeadKey or undefined", () => {
+  const dead = new Dof(maximal).dead();
+  assert(dead.key("acc").label() === "acc");
+  assert(dead.key("acc").len() === 5);
+  assert(!dead.key("acc").is_empty());
+  assert(dead.key("mgc") === undefined);
+});
+
+test("DeadKey rules() returns a Map", () => {
+  const rules = new Dof(maximal).dead().key("acc").rules();
+  assert(rules instanceof Map, "rules() should return a Map");
+  assert(rules.get("e").value === "è");
+  assert(rules.get("spc").value === "`");
+  assert(rules.get("n").kind === "Magic");
+});
+
+test("DeadKey output() handles capitals, words and other dead keys", () => {
+  const dead = new Dof(maximal).dead();
+  assert(dead.key("acc").output("e").char_output() === "è");
+  assert(dead.key("acc").output("E").char_output() === "È");
+  assert(dead.key("acc").output(" ").char_output() === "`");
+  assert(dead.key("acc").output("n").magic_label() === "grave");
+  assert(dead.key("acc").output("x") === undefined);
+  assert(dead.key("grave").output("w").word_output() === "word");
+});
+
+test("dead_sequences() lists the ways to type a character", () => {
+  const sequences = (c) =>
+    new Dof(maximal)
+      .dead_sequences(c)
+      .map(({ label, keys }) => [label, ...keys.map((key) => key.value)].join(" "))
+      .join();
+  assert(sequences("è") === "acc e", `unexpected sequences: ${sequences("è")}`);
+  assert(sequences("Ê") === "acc n E", `unexpected sequences: ${sequences("Ê")}`);
+  assert(sequences("x") === "");
+});
+
+test("dead keys survive serialize()", () => {
+  const { dead } = JSON.parse(new Dof(maximal).serialize());
+  assert(JSON.stringify(dead.grave) === '{"e":"ê","w":"word"}');
+  assert(!("dead" in JSON.parse(new Dof(minimalValid).serialize())));
+});
+
+test("invalid dead keys throw", () => {
+  let message;
+  try {
+    new Dof(maximal.replace('"&grave"', '"&acc"'));
+  } catch (e) {
+    message = e.message;
+  }
+  assert(message?.includes("leads back to itself"), `unexpected error: ${message}`);
+});
+
+// ---------------------------------------------------------------------------
 console.log("\nDof – combos (maximal)");
 
 test("combos() returns a Map with layer keys", () => {
@@ -797,6 +862,31 @@ test("accepts minimal_parsable which Dof rejects", () => {
     threw = true;
   }
   assert(threw, "Dof should reject minimal_parsable");
+});
+
+// ---------------------------------------------------------------------------
+console.log("\nDof – hold and one-shot keys (home_row_mods)");
+
+test("hold() returns a Key or undefined", () => {
+  const dof = new Dof(homeRowMods);
+  assert(dof.hold("main", 1, 3) instanceof Key);
+  assert(dof.hold("main", 1, 4) === undefined);
+  assert(dof.hold("main", 3, 2).layer_label() === "num");
+  assert(dof.hold("num", 3, 2).layer_label() === "num");
+  assert(dof.hold("num", 0, 0) === undefined);
+});
+
+test("one-shot keys", () => {
+  assert(new Dof(homeRowMods).main_layer().get_key(3, 3).is_one_shot());
+  assert(new Key("!@num").is_one_shot());
+  assert(new Key("!=").word_output() === "!=");
+  assert(new Key("#!sft").word_output() === "!sft");
+});
+
+test("hold survives serialize()", () => {
+  const { hold } = JSON.parse(new Dof(homeRowMods).serialize());
+  assert(hold.main[1] === "mt alt ctl sft ~ ~ sft ctl alt mt", `got ${hold.main[1]}`);
+  assert(!("hold" in JSON.parse(new Dof(minimalValid).serialize())));
 });
 
 // ---------------------------------------------------------------------------

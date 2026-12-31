@@ -5,7 +5,11 @@ on:
     branches: [ main ]
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -48,4 +52,10 @@ jobs:
 
       - name: Publish to npm
         working-directory: crates/libdof-wasm/pkg
-        run: npm publish
+        run: |
+          version=$(jq -r .version package.json)
+          if [ -n "$(npm view "libdof@$version" version)" ]; then
+            echo "$version is already on npm"
+          else
+            npm publish
+          fi

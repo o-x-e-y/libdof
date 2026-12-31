@@ -53,9 +53,15 @@ impl Key {
     }
 
     /// Check if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic) which holds the
-    /// name of a particular magic key on the layout
+    /// name of a particular magic key or dead key on the layout
     pub fn is_magic(&self) -> bool {
         libdof::Key::from(self.clone()).is_magic()
+    }
+
+    /// Check if the key is of type [`Key::OneShot`](crate::dofinitions::Key::OneShot), which holds a
+    /// modifier or layer until the next key is pressed.
+    pub fn is_one_shot(&self) -> bool {
+        libdof::Key::from(self.clone()).is_one_shot()
     }
 
     /// Get the output if the key is of type [`Key::Char`](crate::dofinitions::Key::Char).
@@ -77,7 +83,8 @@ impl Key {
             .map(ToString::to_string)
     }
 
-    /// Get the magic key label if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic).
+    /// Get the label if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic). It can be
+    /// of a magic key or a dead key.
     pub fn magic_label(&self) -> Option<String> {
         libdof::Key::from(self.clone())
             .magic_label()
@@ -97,6 +104,7 @@ impl From<libdof::Key> for Key {
             Special(_) => "Special",
             Layer { .. } => "Layer",
             Magic { .. } => "Magic",
+            OneShot(_) => "OneShot",
         };
 
         let kind = kind_s.to_string();
@@ -113,7 +121,7 @@ impl From<Key> for libdof::Key {
         match key.kind.as_str() {
             "Empty" => Empty,
             "Transparent" => Transparent,
-            "Char" | "Word" | "Special" | "Layer" | "Magic" => {
+            "Char" | "Word" | "Special" | "Layer" | "Magic" | "OneShot" => {
                 libdof::Key::from_str(&key.value).unwrap()
             }
             _ => Empty,
@@ -243,8 +251,8 @@ impl DescriptiveKey {
         self.output.layer_label()
     }
 
-    /// Get the magic key label if the key is of type
-    /// [`Key::Magic`](crate::dofinitions::Key::Magic).
+    /// Get the label if the key is of type [`Key::Magic`](crate::dofinitions::Key::Magic). It can be
+    /// of a magic key or a dead key.
     pub fn magic_label(&self) -> Option<String> {
         self.output.magic_label()
     }
