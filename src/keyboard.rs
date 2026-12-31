@@ -244,7 +244,7 @@ impl TryFrom<FormFactor> for PhysicalKeyboard {
                 ];
 
                 // ISO enter. This is an approximation because in reality it is not actually a rectangle.
-                iso[1].push(PhysicalKey::xywh(13.75, 2.0, 1.5, 2.0));
+                iso[1].push(PhysicalKey::xywh(13.75, 1.0, 1.25, 2.0));
 
                 iso
             }
@@ -625,6 +625,28 @@ mod tests {
                 key.parse::<RelativeKey>(),
                 Err(DE::KeyParseError(key.into()).into())
             );
+        }
+    }
+
+    #[test]
+    fn keys_do_not_overlap() {
+        for form_factor in [
+            FormFactor::Ansi,
+            FormFactor::Iso,
+            FormFactor::Ortho,
+            FormFactor::Colstag,
+        ] {
+            let board = PhysicalKeyboard::try_from(form_factor.clone()).unwrap();
+            let keys = board.keys().collect::<Vec<_>>();
+            for (i, a) in keys.iter().enumerate() {
+                for b in &keys[..i] {
+                    let overlaps = a.x < b.x + b.width
+                        && b.x < a.x + a.width
+                        && a.y < b.y + b.height
+                        && b.y < a.y + a.height;
+                    assert!(!overlaps, "{form_factor}: {a} and {b}");
+                }
+            }
         }
     }
 
