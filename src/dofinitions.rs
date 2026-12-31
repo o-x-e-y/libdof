@@ -247,7 +247,8 @@ impl Key {
                 '4' => Char('$'),
                 '5' => Char('%'),
                 '6' => Char('^'),
-                '7' => Char('*'),
+                '7' => Char('&'),
+                '8' => Char('*'),
                 '9' => Char('('),
                 '0' => Char(')'),
                 '[' => Char('{'),
@@ -630,5 +631,17 @@ impl FromStr for FormFactor {
             "colstag" => Ok(Colstag),
             name => Ok(Custom(name.into())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shifted_number_row() {
+        let keys = "`1234567890-=".chars().map(|c| Key::Char(c).shifted());
+        let shifted = "~!@#$%^&*()_+".chars().map(Key::Char);
+        assert!(keys.eq(shifted));
     }
 }
