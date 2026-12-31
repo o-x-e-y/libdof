@@ -1,6 +1,6 @@
 # Any-to-any conversion
 
-Status: spec, nothing here is built except the writers for mana2 and kanata.
+Status: spec, nothing here is built except the writers for mana2, kanata and ZMK.
 
 ## Goal
 
@@ -13,7 +13,7 @@ one for every other format.
 | `.dof` | libdof | libdof |
 | mana2, akl.gg | new, simple | done |
 | kanata | new, by pressing the keys | done |
-| ZMK | new, from the keymap | new, proven |
+| ZMK | new, from the keymap | done |
 | QMK | new, layers only | new, proven |
 
 Not a goal: keeping what isn't about the layout, like RGB, encoders, bluetooth keys, comments and
@@ -39,16 +39,19 @@ All with an Opal layout with magic keys and adaptive swaps.
 | Size of that module on AVR | 1,318 bytes, of 28,672 |
 | ZMK: generated keymap + unmodified `zmk-adaptive-key`, in `native_sim` | 5,380 random characters, all correct |
 | The same, also pressing shift right before the magic key | 3 of 2,687 missing |
+| ZMK: exported by the writer, 5 layouts with everything below except other characters | 53,640 random characters, all correct |
+| The same for a Corne with a nice!nano | builds |
 | Reading a hand-written kanata config by pressing all pairs of keys | all rules and swaps found, in 2.3 s |
 
-Not tried yet: longer contexts, multi-character output, dead keys and Unicode on QMK and ZMK, and real
+Not tried yet: longer contexts, multi-character output and dead keys on QMK, Unicode on both, and real
 hardware.
 
 ## Writers
 
 ### ZMK
 
-Output: a `.keymap`, and the lines to add to `west.yml` and the `.conf` file.
+Built. Output: a `.keymap`. The lines to add to `west.yml` are in a comment at the top, and the `.conf` file
+can stay as it is.
 
 | `.dof` | ZMK |
 |---|---|
@@ -56,18 +59,19 @@ Output: a `.keymap`, and the lines to add to `west.yml` and the `.conf` file.
 | magic keys | `zmk,behavior-adaptive-key`, one trigger per rule, default `&none` |
 | adaptive swaps | the same, inside a mod-morph so that nothing swaps while shift is held |
 | rules after a symbol | `strict-modifiers`, otherwise `'` also matches `"` |
-| shift layer | mod-morph, with `keep-mods` if the output needs shift |
+| shift layer | mod-morph. Rules after a symbol that loses its shift need a spare code too |
 | combos | `zmk,combos`, by position |
 | words, long magic output | macros |
-| dead keys | `dead-keys` with spare codes like F21. Probably no chains: the second one is sent |
-| other characters | `zmk-unicode`, which needs an input mode for the OS |
+| dead keys | `dead-keys` with spare codes. In a chain the second one is sent, so they're codes that no OS uses, like LANG6 |
+| other characters | not built: `zmk-unicode`, which needs an input mode for the OS |
 
 Lost:
 - Contexts of more than one character. The module remembers one keycode.
 - Rules after a Unicode character. What's remembered is the last key of the input sequence.
-- A magic key right after pressing shift, because shift replaces what's remembered.
+- A magic key right after pressing shift, because shift replaces what's remembered. It cancels a dead key.
 
-The module says to use the same version as ZMK itself, so the version is an option.
+The module says to use the same version as ZMK itself, so the comment says that too. Only the `main` branch
+of both is tested.
 
 ### QMK
 
@@ -96,7 +100,7 @@ A `.dof` says where its keys are, but firmware wants a list in the order of one 
 need `--board`:
 - **QMK:** the JSON of `qmk info -kb <keyboard> -f json`, or an `info.json`. It has x and y for each key.
 - **ZMK:** a `zmk,physical-layout` file, which has them too. Some boards don't have one, and then the
-  order has to be given by hand.
+  keys stay in the order of the layout.
 
 Keys are matched per hand, by row and finger, then by x. Matching on exact coordinates isn't enough,
 since a layout for ANSI has to work on a split keyboard. Keys that don't fit are lost, and keys of the
@@ -169,7 +173,7 @@ pub fn import(text: &str, format: Format, options: &Options) -> Result<Import, E
 pub fn export(dof: &Dof, format: Format, options: &Options) -> Result<Export, Error>; // files + lost
 ```
 
-`Export` gets a list of files instead of one text, because QMK and ZMK need more than one.
+`Export` gets a list of files instead of one text when QMK is built, because that needs more than one.
 
 ## Tests
 
@@ -178,7 +182,7 @@ pub fn export(dof: &Dof, format: Format, options: &Options) -> Result<Export, Er
 - **Real files:** the layouts that come with mana2, and a few public kanata and ZMK configs.
 
 QMK needs gcc and the `qmk` CLI. ZMK needs `west`, a workspace of about 3 GB and gcc, but no Zephyr SDK.
-Both are too heavy for every push, so they get a workflow of their own.
+Both are too heavy for every push. The test for ZMK is only run by hand.
 
 ## Order
 

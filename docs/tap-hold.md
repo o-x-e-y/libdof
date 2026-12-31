@@ -1,6 +1,6 @@
 # Tap-hold and one-shot keys
 
-Status: built, except for what depends on others: ZMK and QMK, and the change in oxeylyzer.
+Status: built, except for what depends on others: QMK, and the change in oxeylyzer.
 
 ## Goal
 
@@ -140,7 +140,8 @@ those were left out of the 5,507.
 In kanata, a character on a hold, a layer on a hold, a one-shot layer and a one-shot shift with a layer on
 its hold were tried once each.
 
-Combos on keys with a hold work in kanata too. Not tried yet: layers in ZMK and QMK, and real hardware.
+Combos on keys with a hold work in kanata too, and the ZMK writer has been tested with those and with
+layers since then. Not tried yet: layers in QMK, and real hardware.
 
 ## Tests
 
@@ -155,4 +156,5 @@ Combos on keys with a hold work in kanata too. Not tried yet: layers in ZMK and 
 2. The kanata and mana2 writers.
 3. The one line in oxeylyzer, when it moves to libdof 0.28.
 
-ZMK, QMK and the readers are part of [any-to-any](../crates/dof-convert/docs/any-to-any.md) and wait for that.
+ZMK, QMK and the readers are part of [any-to-any](../crates/dof-convert/docs/any-to-any.md). QMK and the
+readers wait for that.
