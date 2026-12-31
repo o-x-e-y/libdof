@@ -358,6 +358,7 @@ impl Display for Key {
                 n @ ('~' | '*') => format!("\\{n}"),
                 n => String::from(*n),
             },
+            Word(w) if Key::from(w) != *self => format!("#{w}"),
             Word(w) => w.clone(),
             Special(s) => match s {
                 Esc => "esc".into(),
@@ -643,5 +644,17 @@ mod tests {
         let keys = "`1234567890-=".chars().map(|c| Key::Char(c).shifted());
         let shifted = "~!@#$%^&*()_+".chars().map(Key::Char);
         assert!(keys.eq(shifted));
+    }
+
+    #[test]
+    fn words_are_written_unambiguously() {
+        for word in [
+            "tab", "SPC", "&grave", "@layer", "!sft", "!@nav", "#tag", "\\@x", "a", "~", "\\~",
+            "word", "!=",
+        ] {
+            let key = Key::Word(word.into());
+            assert_eq!(Key::from(key.to_string()), key, "{key}");
+        }
+        assert_eq!(Key::Word("word".into()).to_string(), "word");
     }
 }
