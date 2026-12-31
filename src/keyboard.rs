@@ -334,8 +334,9 @@ impl From<RelativeKeyboard> for PhysicalKeyboard {
 
 impl From<PhysicalKeyboard> for ParseKeyboard {
     fn from(board: PhysicalKeyboard) -> Self {
-        if board.inner().is_empty() {
-            return Self::Full(Default::default());
+        // Relative boards only have widths
+        if board.inner().is_empty() || board.keys().any(|key| key.height != 1.0) {
+            return Self::Full(board);
         }
 
         let relative_board = board
@@ -610,6 +611,15 @@ mod tests {
             let board = serde_json::from_str::<ParseKeyboard>(json).unwrap();
             assert_eq!(serde_json::to_string(&board).unwrap(), json);
         }
+    }
+
+    #[test]
+    fn heights_are_kept() {
+        let json = r#"[["0 0 1 2","1 0 1 1"],["1 1 1 1"]]"#;
+        let board = serde_json::from_str::<PhysicalKeyboard>(json).unwrap();
+        let parsed = ParseKeyboard::from(board.clone());
+
+        assert_eq!(PhysicalKeyboard::try_from(parsed), Ok(board));
     }
 
     #[test]
