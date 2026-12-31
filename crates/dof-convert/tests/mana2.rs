@@ -3,7 +3,7 @@ use std::process::Command;
 use dof_convert::{Export, Format, export};
 use serde_json::{Value, json};
 
-const EXAMPLES: [(&str, &str); 9] = [
+const EXAMPLES: [(&str, &str); 10] = [
     ("opal", include_str!("../../../example_dofs/opal.dof")),
     ("buggy", include_str!("../../../example_dofs/buggy.dof")),
     ("maximal", include_str!("../../../example_dofs/maximal.dof")),
@@ -22,7 +22,15 @@ const EXAMPLES: [(&str, &str); 9] = [
         include_str!("../../../example_dofs/home_row_mods.dof"),
     ),
     ("holds", HOLDS),
+    ("two_spaces", TWO_SPACES),
 ];
+
+const TWO_SPACES: &str = r#"{
+    "name": "Two spaces",
+    "board": "ansi",
+    "layers": { "main": ["a b spc", "c", "~ ~ ~ spc"] },
+    "fingering": ["0 1 3", "0", "0 0 4 5"]
+}"#;
 
 const TWO_HANDS: &str = r#"{
     "name": "Two hands",
@@ -123,6 +131,16 @@ fn only_characters_stay_on_a_hold() {
             "on akl.gg, keys with a character on a hold, because it leaves out the whole key"
         ]
     );
+}
+
+#[test]
+fn only_one_space_key_is_written() {
+    let export = mana2(TWO_SPACES);
+    let file = json(&export.text);
+
+    assert_eq!(file["layout"]["fingers"], json!(["a b space", "c"]));
+    assert_eq!(file["layout"]["thumbs"], json!(["", ""]));
+    assert_eq!(export.lost.len(), 1, "{:?}", export.lost);
 }
 
 /// Loads the exports with mana2's own code, see tests/mana2.

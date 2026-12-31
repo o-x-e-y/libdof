@@ -107,6 +107,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
     let mut left_out = Vec::new();
     let mut rules = Vec::new();
     let mut seen = Vec::<(char, Finger)>::new();
+    let mut has_space = false;
     let mut thumbs = [vec![], vec![]];
     let mut rows = Vec::new();
 
@@ -121,7 +122,16 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
 
             let text = match key {
                 Key::Empty | Key::Transparent => SKIP.to_string(),
-                Key::Special(SpecialKey::Space) => "space".to_string(),
+                Key::Special(SpecialKey::Space) if has_space => {
+                    lost.push(
+                        "another space key, because mana2 doesn't have duplicate keys".into(),
+                    );
+                    SKIP.to_string()
+                }
+                Key::Special(SpecialKey::Space) => {
+                    has_space = true;
+                    "space".to_string()
+                }
                 Key::Special(SpecialKey::Repeat) => {
                     let s = symbol()?;
                     rules.extend(chars.iter().map(|(c, _)| {
@@ -219,7 +229,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
     if rows.len() > 4 {
         lost.push("akl.gg can't open this file, because it has more than 4 rows".into());
     }
-    if !thumbs.iter().flatten().any(|key| key == "space") {
+    if !has_space {
         thumbs[1].push("space".into());
     }
 
