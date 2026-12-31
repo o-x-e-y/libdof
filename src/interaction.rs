@@ -1,7 +1,7 @@
 //! Contains some structs and functions that are used when interacting with the layout, like swapping two keys.
 
 use crate::{
-    Dof, DofErrorInner as DE, Layer, Result,
+    Dof, DofErrorInner as DE, DofIntermediate, Layer, Result,
     dofinitions::{Finger, Key},
 };
 
@@ -154,7 +154,11 @@ impl Dof {
     ///
     /// A character on a hold moves along with its key, and everything else on a hold stays in place.
     /// This returns an error if the character can't move, because there is something else on the
-    /// other hold or because the other key is on a different layer.
+    /// other hold or because the other key is on a different layer. Swapping a key that doesn't exist
+    /// is an error too, even with itself. After an error the layout is the same as before.
+    ///
+    /// A generated shift layer follows the main layer, until one of its own keys is swapped. From then
+    /// on it's a normal layer, which is also saved.
     pub fn swap(&mut self, keypos1: impl Into<KeyPos>, keypos2: impl Into<KeyPos>) -> Result<()> {
         let KeyPos {
             layer: layer_name1,
@@ -199,6 +203,15 @@ impl Dof {
         if moves_hold && let Some(hold) = self.0.hold.get_mut(&layer_name1) {
             hold.set_key(pos1, hold2)?;
             hold.set_key(pos2, hold1)?;
+        }
+
+        if self.0.has_generated_shift {
+            if layer_name1 == "shift" || layer_name2 == "shift" {
+                self.0.has_generated_shift = false;
+            } else {
+                let shift = DofIntermediate::generate_shift_layer(self.main_layer());
+                self.0.layers.insert("shift".into(), shift);
+            }
         }
 
         Ok(())
@@ -287,7 +300,7 @@ mod tests {
             .swap(swap1, swap2)
             .expect("couldn't swap because");
 
-        assert_eq!(minimal_json, minimal_clone);
+        assert_eq!(minimal_json.layers(), minimal_clone.layers());
     }
 
     #[test]
@@ -305,6 +318,36 @@ mod tests {
             let mut swapped = dof.clone();
             assert!(swapped.swap(key1, key2).is_err());
             assert_eq!(swapped, dof);
+        }
+    }
+
+    #[test]
+    fn swap_with_generated_shift_layer() {
+        let dof = serde_json::from_str::<Dof>(
+            r#"{
+                "name": "Shift",
+                "board": "ansi",
+                "layers": { "main": ["a b c"], "nav": ["1 2 3"] },
+                "combos": { "shift": { "A B": "y" } },
+                "fingering": ["0 1 2"]
+            }"#,
+        )
+        .expect("couldn't parse json");
+
+        for (key1, key2, shift) in [
+            (("main", (0, 0)), ("main", (0, 2)), "C B A"),
+            (("main", (0, 0)), ("nav", (0, 0)), "! B C"),
+            (("nav", (0, 0)), ("nav", (0, 1)), "A B C"),
+            (("shift", (0, 0)), ("shift", (0, 2)), "C B A"),
+            (("shift", (0, 0)), ("main", (0, 1)), "b B C"),
+        ] {
+            let mut swapped = dof.clone();
+            swapped.swap(key1, key2).unwrap();
+            let shift = shift.split(' ').map(Key::from).collect::<Vec<_>>();
+            assert_eq!(swapped.shift_layer(), &Layer::from(vec![shift]));
+
+            let json = serde_json::to_string(&swapped).unwrap();
+            assert_eq!(serde_json::from_str::<Dof>(&json).unwrap(), swapped);
         }
     }
 
