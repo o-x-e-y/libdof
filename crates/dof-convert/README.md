@@ -38,7 +38,8 @@ assert!(result.lost.is_empty());
 
 ## Writing mana2 and akl.gg
 
-- Adaptive swaps are written as magic rules. akl.gg turns those back into swaps.
+- Adaptive swaps are written as magic rules. akl.gg turns those back into swaps. That a longer leading
+  text turns off the swaps of a shorter one can't be written.
 - Duplicate keys and repeat keys become magic keys, because mana2 doesn't have them. If a letter has a
   key on both hands, the second one is used after letters on the other hand.
 - A space key is added on the right thumb if the layout doesn't have one. If there are more, only the

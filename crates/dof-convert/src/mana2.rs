@@ -277,6 +277,20 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
                 rules.push(Rule::new(lead, *c, &o.to_string()));
             }
         }
+
+        // In a .dof only the longest lead applies, but here that's separate for each key. A rule that
+        // types the key itself would turn it off, but akl.gg makes a magic key of a key with that.
+        let shorter = &lead[lead.chars().next().map_or(0, char::len_utf8)..];
+        let on = main.keys().filter_map(|key| {
+            let is_swapped = |lead| dof.adaptive().output(lead, key) != key;
+            (is_swapped(shorter) && !is_swapped(lead)).then(|| key.to_string())
+        });
+        let on = on.collect::<Vec<_>>().join(" ");
+        if !on.is_empty() {
+            lost.push(format!(
+                "that {lead} turns off the swaps after {shorter} for these keys: {on}"
+            ));
+        }
     }
 
     let mut combos = Vec::new();

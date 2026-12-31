@@ -43,7 +43,7 @@ const ROTATION: &str = r#"{
     "board": "iso",
     "layers": { "main": ["a b c \\* @", "d e f &one &two", "( ) < \\~ > g", "~ ~ spc"] },
     "magic": { "one": { "a": "b", "qu": "ick", "*": "a" }, "two": { "a": "a", "b": "b" } },
-    "adaptive": { "a": ["b c \\*", "d e"], "da": ["@ f"] },
+    "adaptive": { "a": ["b c \\*", "d e"], "da": ["b c \\*", "@ f", "d e"] },
     "fingering": ["0 1 2 3 3", "0 1 2 3 3", "0 1 2 3 3 3", "4 4 4"]
 }"#;
 
@@ -156,6 +156,26 @@ fn only_one_space_key_is_written() {
     assert_eq!(file["layout"]["fingers"], json!(["a b space", "c"]));
     assert_eq!(file["layout"]["thumbs"], json!(["", ""]));
     assert_eq!(export.lost.len(), 1, "{:?}", export.lost);
+}
+
+#[test]
+fn shorter_swaps_that_are_still_in_the_file_are_reported() {
+    let export = mana2(
+        r#"{
+            "name": "Exceptions",
+            "board": "ansi",
+            "layers": { "main": ["a b c d e", "~ ~ spc"] },
+            "adaptive": { "a": ["b c"], "da": [], "ea": ["b d"] },
+            "fingering": ["0 1 2 3 3", "3 3 4"]
+        }"#,
+    );
+    assert_eq!(
+        export.lost,
+        [
+            "that da turns off the swaps after a for these keys: b c",
+            "that ea turns off the swaps after a for these keys: c"
+        ]
+    );
 }
 
 fn read(text: &str) -> Import {
