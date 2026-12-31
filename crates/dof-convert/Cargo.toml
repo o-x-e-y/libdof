@@ -1,16 +1,16 @@
 [package]
 name = "dof-convert"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["Oxey"]
-description = "Convert .dof keyboard layouts to other formats, like mana2, akl.gg, kanata and ZMK"
+description = "Convert keyboard layouts between .dof and other formats, like mana2, akl.gg, kanata and ZMK"
 license = "Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/O-X-E-Y/libdof"
 
 [dependencies]
 kanata-parser = "1.1131"
-libdof = { version = "0.28", path = "../.." }
+libdof = { version = "0.28.1", path = "../.." }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"

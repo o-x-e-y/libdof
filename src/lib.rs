@@ -395,6 +395,9 @@ impl TryFrom<DofIntermediate> for DofInternal {
 
 impl From<DofInternal> for DofIntermediate {
     fn from(mut dof: DofInternal) -> DofIntermediate {
+        // Before removing the shift layer, because it can have combos even if it's generated
+        let combos = dof.combos.into_parse_combos(&dof.layers);
+
         if dof.has_generated_shift {
             dof.layers.remove("shift");
         }
@@ -430,13 +433,7 @@ impl From<DofInternal> for DofIntermediate {
             ),
         };
 
-        let anchor = match &dof.parsed_board {
-            ParseKeyboard::Named(n) => match n.anchor() {
-                a if a == dof.anchor => None,
-                a => Some(a),
-            },
-            _ => None,
-        };
+        let anchor = (dof.anchor != dof.parsed_board.anchor()).then_some(dof.anchor);
 
         let magic = match dof.magic.is_empty() {
             false => Some(dof.magic),
@@ -457,8 +454,6 @@ impl From<DofInternal> for DofIntermediate {
             false => Some(dof.hold),
             true => None,
         };
-
-        let combos = dof.combos.into_parse_combos(&dof.layers);
 
         DofIntermediate {
             name: dof.name,
@@ -2260,6 +2255,70 @@ mod tests {
         let dof = with_hold(r#"{ "nav": ["* * ~ esc *"] }"#).unwrap();
         assert_eq!(holds(&dof, "main"), [None, None, None, None, None]);
         assert_eq!(holds(&dof, "nav"), [None, None, None, some("esc"), None]);
+    }
+
+    fn assert_round_trip(json: &str) {
+        let dof = serde_json::from_str::<Dof>(json).unwrap();
+        let saved = serde_json::to_string(&dof).unwrap();
+        assert_eq!(serde_json::from_str::<Dof>(&saved).unwrap(), dof, "{saved}");
+    }
+
+    #[test]
+    fn examples_round_trip() {
+        for json in [
+            include_str!("../example_dofs/aptmak.dof"),
+            include_str!("../example_dofs/buggy.dof"),
+            include_str!("../example_dofs/home_row_mods.dof"),
+            include_str!("../example_dofs/maximal.dof"),
+            include_str!("../example_dofs/minimal_valid.dof"),
+            include_str!("../example_dofs/opal.dof"),
+            include_str!("../example_dofs/us_international.dof"),
+        ] {
+            assert_round_trip(json);
+        }
+    }
+
+    #[test]
+    fn anchor_round_trip() {
+        for (board, anchor) in [
+            (r#""ansi""#, "[0, 0]"),
+            (r#""ansi""#, "[1, 1]"),
+            (r#""ansi""#, "[2, 1]"),
+            (r#""ortho""#, "[1, 0]"),
+            (r#"["k k k", "k k k"]"#, "[0, 0]"),
+            (r#"["k k k", "k k k"]"#, "[1, 1]"),
+            (r#"[["0 0.5"], ["0 1.5", "1 1.5", "2 1.5"]]"#, "[1, 1]"),
+        ] {
+            assert_round_trip(&format!(
+                r#"{{
+                    "name": "Anchor",
+                    "board": {board},
+                    "anchor": {anchor},
+                    "layers": {{ "main": ["a b"] }},
+                    "fingering": ["0 1"]
+                }}"#
+            ));
+        }
+    }
+
+    #[test]
+    fn combos_round_trip() {
+        for (layer, combo) in [
+            ("main", "a x"),
+            ("main", "e e-2"),
+            ("main", "e-2 e-3"),
+            ("main", "x-2-1 x-2"),
+            ("shift", "A E-3"),
+        ] {
+            assert_round_trip(&format!(
+                r#"{{
+                    "name": "Combos",
+                    "board": "ansi",
+                    "layers": {{ "main": ["a e", "x x-2 e x", "e"] }},
+                    "combos": {{ "{layer}": {{ "{combo}": "y" }} }}
+                }}"#
+            ));
+        }
     }
 
     #[test]

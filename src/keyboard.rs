@@ -94,9 +94,7 @@ impl PhysicalKey {
 
 impl std::fmt::Display for PhysicalKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let omit = |v: f64| v >= 0.999999 || v <= 1.000001;
-
-        match (omit(self.width), omit(self.height)) {
+        match (self.width == 1.0, self.height == 1.0) {
             (true, true) => write!(f, "{} {}", self.x, self.y),
             (false, true) => write!(f, "{} {} {}", self.x, self.y, self.width),
             (_, false) => write!(f, "{} {} {} {}", self.x, self.y, self.width, self.height),
@@ -162,10 +160,10 @@ pub struct RelativeKey {
 
 impl std::fmt::Display for RelativeKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.width {
-            1.0 => write!(f, "k"),
-            w if w.fract() == 0.0 => write!(f, "{}k", w as u64),
-            w => write!(f, "{w}k"),
+        match (self.width, self.has_key) {
+            (1.0, true) => write!(f, "k"),
+            (w, true) => write!(f, "{w}k"),
+            (w, false) => write!(f, "{w}"),
         }
     }
 }
@@ -601,6 +599,17 @@ mod tests {
         println!("{parsed:?}");
 
         assert_matches!(parsed, ParseKeyboard::Relative(_))
+    }
+
+    #[test]
+    fn custom_keyboards_round_trip() {
+        for json in [
+            r#"["k 2k 1.5k 1 k 2.5 0.75k"]"#,
+            r#"[["0 0.5","1 0.5 1.5","2.5 0 1 2","3.5 0 -1.5 0.5"]]"#,
+        ] {
+            let board = serde_json::from_str::<ParseKeyboard>(json).unwrap();
+            assert_eq!(serde_json::to_string(&board).unwrap(), json);
+        }
     }
 
     #[test]
