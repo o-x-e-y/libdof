@@ -1018,7 +1018,8 @@ impl DofIntermediate {
             });
         let layers_dont_exist = layer_keys
             .chain(one_shot)
-            .filter(|label| !self.layers.contains_key(*label))
+            // Without a shift layer, one is generated later
+            .filter(|label| *label != "shift" && !self.layers.contains_key(*label))
             .map(String::from)
             .collect::<Vec<_>>();
 
@@ -2401,6 +2402,16 @@ mod tests {
             serde_json::from_str::<Dof>(json).unwrap_err().to_string(),
             DErr::LayersNotFound(vec!["sym".into()]).to_string()
         );
+    }
+
+    #[test]
+    fn shift_as_a_layer_key() {
+        for keys in ["a @shift", "a !@shift"] {
+            assert_round_trip(&format!(
+                r#"{{ "name": "Shift", "board": "ansi", "layers": {{ "main": ["{keys}"] }} }}"#
+            ));
+        }
+        assert!(with_hold(r#"{ "main": ["~ @shift ~ ~ ~"] }"#).is_ok());
     }
 
     #[test]
