@@ -71,7 +71,7 @@ impl Dof {
         self.0.link().map(str::to_owned)
     }
 
-    /// Returns the form factor as a `FormFactor` value.
+    /// Returns the name of the board, like `"ansi"`, or `""` for a custom board.
     pub fn form_factor(&self) -> String {
         self.0.form_factor().to_string()
     }
@@ -111,7 +111,7 @@ impl Dof {
         self.0.layer(name).map(|l| Layer::new(l.clone()))
     }
 
-    /// Returns all layers as a plain `Record<string, Key[][]>` for map iteration.
+    /// Returns all layers as a `Map<string, string[]>`, with rows that are written like in a `.dof`.
     ///
     /// For typed `Layer` instances, use `main_layer()`, `shift_layer()`, or `layer(name)`.
     pub fn layers(&self) -> JsValue {
@@ -180,7 +180,7 @@ impl Dof {
         self.0.hold(layer, (row, col)).cloned().map(Key::from)
     }
 
-    /// Returns the combos as a `Record<string, ComboEntry[]>`.
+    /// Returns the combos as a `Map<string, { positions: Pos[], output: Key }[]>`.
     pub fn combos(&self) -> JsValue {
         let combos = self.0.combos();
 
@@ -267,9 +267,9 @@ pub struct DofIntermediate(libdof::DofIntermediate);
 
 #[wasm_bindgen]
 impl DofIntermediate {
-    /// Parses a fully validated DOF JSON string into a `Dof` object.
+    /// Parses a DOF JSON string without checking that the layout is valid.
     ///
-    /// Equivalent to `serde_json::from_str::<Dof>(input)` in Rust. Throws on invalid input.
+    /// Equivalent to `serde_json::from_str::<DofIntermediate>(input)` in Rust. Throws on invalid input.
     #[wasm_bindgen(constructor)]
     pub fn new(input: &str) -> Result<DofIntermediate, JsError> {
         let dof = serde_json::from_str(input).map_err(|e| JsError::new(&e.to_string()))?;

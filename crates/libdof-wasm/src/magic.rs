@@ -42,7 +42,7 @@ impl Magic {
         self.0.is_empty()
     }
 
-    /// Returns all magic keys as a `Record<string, { label: string, rules: Record<string, string> }>`.
+    /// Returns all magic keys as a `Map<string, { label: string, rules: Map<string, string> }>`.
     pub fn keys(&self) -> JsValue {
         #[derive(Serialize)]
         struct MagicKeyData<'a> {
@@ -78,7 +78,7 @@ impl MagicKey {
         self.0.label().to_owned()
     }
 
-    /// Returns all rules as a `Record<string, string>`.
+    /// Returns all rules as a `Map<string, string>`.
     pub fn rules(&self) -> JsValue {
         serde_wasm_bindgen::to_value(&self.0.rules()).unwrap()
     }

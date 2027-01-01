@@ -1,5 +1,7 @@
 //! The structs match the ones in mana2's core/load_layout.go.
 
+mod import;
+
 use std::collections::BTreeMap;
 
 use libdof::{
@@ -7,57 +9,114 @@ use libdof::{
     dofinitions::{Finger, Key, SpecialKey},
     keyboard::PhysicalKey,
 };
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
+
+pub use import::import;
 
 use crate::{Export, ExportError};
 
 /// Characters to use for keys that don't have one of their own.
 const SYMBOLS: [char; 12] = ['*', '@', '#', '$', '★', '☆', '✦', '✧', '◆', '◇', '●', '○'];
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct LayoutFile {
     layout: Keys,
+    #[serde(default, deserialize_with = "or_default")]
     fingermap: Vec<String>,
+    #[serde(default, deserialize_with = "or_default")]
     board: Board,
+    #[serde(default, deserialize_with = "or_default")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     combos: Vec<Combo>,
+    #[serde(default, deserialize_with = "or_default", skip_serializing)]
+    layers: Vec<Layer>,
+    #[serde(default, deserialize_with = "or_default")]
     magic: Magic,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Keys {
+    #[serde(default, deserialize_with = "or_default")]
     fingers: Vec<String>,
-    thumbs: [String; 2],
+    #[serde(default, deserialize_with = "or_default")]
+    thumbs: Vec<String>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 struct Board {
+    #[serde(deserialize_with = "or_default")]
     is_row_staggered: bool,
+    #[serde(deserialize_with = "or_default", skip_serializing)]
+    mirror_left_row_stagger: bool,
+    #[serde(deserialize_with = "or_default", skip_serializing)]
+    split_angle: f64,
+    #[serde(deserialize_with = "or_default")]
     row_or_column_stagger: Vec<f64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Combo {
-    inputs: Vec<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    inputs: Inputs,
+    #[serde(default, deserialize_with = "or_default")]
     output: String,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize)]
+struct Layer {
+    #[serde(default, deserialize_with = "or_default")]
+    name: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
 struct Magic {
+    #[serde(default, deserialize_with = "or_default")]
     rules: Vec<Rule>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Rule {
-    inputs: String,
+    #[serde(default, deserialize_with = "or_default")]
+    inputs: Inputs,
+    #[serde(default, deserialize_with = "or_default")]
     output: String,
+}
+
+/// mana2 has a text for rules and a list for combos, but akl.gg and older files have both for both.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, expecting = "expected a string or a list of strings")]
+enum Inputs {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        Self::Many(Vec::new())
+    }
+}
+
+impl Inputs {
+    fn as_slice(&self) -> &[String] {
+        match self {
+            Self::One(input) => std::slice::from_ref(input),
+            Self::Many(inputs) => inputs,
+        }
+    }
+}
+
+/// Go reads `null` as an empty value, and mana2 writes it for empty lists.
+fn or_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
 impl Rule {
     fn new(lead: &str, key: char, output: &str) -> Self {
         Self {
-            inputs: format!("{lead}{key}"),
+            inputs: Inputs::One(format!("{lead}{key}")),
             output: format!("{lead}{output}"),
         }
     }
@@ -107,6 +166,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
     let mut left_out = Vec::new();
     let mut rules = Vec::new();
     let mut seen = Vec::<(char, Finger)>::new();
+    let mut has_space = false;
     let mut thumbs = [vec![], vec![]];
     let mut rows = Vec::new();
 
@@ -121,7 +181,16 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
 
             let text = match key {
                 Key::Empty | Key::Transparent => SKIP.to_string(),
-                Key::Special(SpecialKey::Space) => "space".to_string(),
+                Key::Special(SpecialKey::Space) if has_space => {
+                    lost.push(
+                        "another space key, because mana2 doesn't have duplicate keys".into(),
+                    );
+                    SKIP.to_string()
+                }
+                Key::Special(SpecialKey::Space) => {
+                    has_space = true;
+                    "space".to_string()
+                }
                 Key::Special(SpecialKey::Repeat) => {
                     let s = symbol()?;
                     rules.extend(chars.iter().map(|(c, _)| {
@@ -219,7 +288,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
     if rows.len() > 4 {
         lost.push("akl.gg can't open this file, because it has more than 4 rows".into());
     }
-    if !thumbs.iter().flatten().any(|key| key == "space") {
+    if !has_space {
         thumbs[1].push("space".into());
     }
 
@@ -231,6 +300,20 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
             {
                 rules.push(Rule::new(lead, *c, &o.to_string()));
             }
+        }
+
+        // In a .dof only the longest lead applies, but here that's separate for each key. A rule that
+        // types the key itself would turn it off, but akl.gg makes a magic key of a key with that.
+        let shorter = &lead[lead.chars().next().map_or(0, char::len_utf8)..];
+        let on = main.keys().filter_map(|key| {
+            let is_swapped = |lead| dof.adaptive().output(lead, key) != key;
+            (is_swapped(shorter) && !is_swapped(lead)).then(|| key.to_string())
+        });
+        let on = on.collect::<Vec<_>>().join(" ");
+        if !on.is_empty() {
+            lost.push(format!(
+                "that {lead} turns off the swaps after {shorter} for these keys: {on}"
+            ));
         }
     }
 
@@ -244,7 +327,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
 
             match (inputs, output) {
                 (Some(inputs), Key::Char(c)) if layer == "main" => combos.push(Combo {
-                    inputs: vec![inputs],
+                    inputs: Inputs::Many(vec![inputs]),
                     output: c.to_string(),
                 }),
                 _ => lost.push(format!("the combo for {output} on the {layer} layer")),
@@ -264,7 +347,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
     let file = LayoutFile {
         layout: Keys {
             fingers: rows.iter().map(|r| join(r, |c| c.text.clone())).collect(),
-            thumbs: thumbs.map(|keys| keys.join(" ")),
+            thumbs: thumbs.map(|keys| keys.join(" ")).into(),
         },
         fingermap: rows
             .iter()
@@ -272,6 +355,7 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
             .collect(),
         board: board(&rows, &mut lost),
         combos,
+        layers: Vec::new(),
         magic: Magic { rules },
     };
 
@@ -323,5 +407,6 @@ fn board(rows: &[Vec<Cell>], lost: &mut Vec<String>) -> Board {
     Board {
         is_row_staggered,
         row_or_column_stagger,
+        ..Board::default()
     }
 }

@@ -1,7 +1,7 @@
 //! Kanata has a parser but nothing to write a config with, so this writes the text itself. What the
 //! keys are called and whether the result is valid is up to kanata's own parser.
 
-use std::fmt::Write;
+use std::{collections::BTreeSet, fmt::Write};
 
 use kanata_parser::{cfg, keys::str_to_oscode};
 use libdof::{
@@ -97,8 +97,8 @@ pub fn export(dof: &Dof) -> Result<Export, ExportError> {
 }
 
 /// The key that types a character on a US keyboard, and whether that needs shift.
-fn us_key(c: char) -> Option<(char, bool)> {
-    if c == ' ' {
+pub(crate) fn us_key(c: char) -> Option<(char, bool)> {
+    if matches!(c, ' ' | '\n' | '\t') {
         return Some((c, false));
     }
 
@@ -129,6 +129,8 @@ fn any(mut checks: Vec<String>) -> Option<String> {
 fn key_name(key: char) -> String {
     match key {
         ' ' => "spc".into(),
+        '\n' => "ret".into(),
+        '\t' => "tab".into(),
         key => key.into(),
     }
 }
@@ -206,7 +208,7 @@ fn find(keyboard: &PhysicalKeyboard, key: &PhysicalKey) -> Option<(usize, usize)
 }
 
 /// A row for every row of the keyboard, with the columns aligned.
-fn grid(rows: &[Vec<String>]) -> String {
+pub(crate) fn grid(rows: &[Vec<String>]) -> String {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let width = |column: usize| {
         let cells = rows.iter().filter_map(|row| row.get(column));
@@ -264,7 +266,8 @@ impl Exporter<'_> {
         for name in &names {
             let _ = write!(
                 layers,
-                "(deflayer {name}\n{})\n\n",
+                "(deflayer {}\n{})\n\n",
+                name_of(name),
                 self.layer(name, &board)
             );
         }
@@ -323,6 +326,7 @@ impl Exporter<'_> {
             })
             .collect::<Vec<_>>();
 
+        let is_nothing = |key: &Key| matches!(key, Key::Empty | Key::Transparent);
         for (y, row) in dof.layers()[name].rows().enumerate() {
             for (x, key) in row.iter().enumerate() {
                 let pos = Pos::new(y, x);
@@ -332,7 +336,8 @@ impl Exporter<'_> {
                     // An empty spot on the main layer is usually a key the layout is not about
                     _ if is_main
                         && hold.is_none()
-                        && matches!(key, Key::Empty | Key::Transparent) => {}
+                        && is_nothing(key)
+                        && dof.shift_layer().get_key(pos).is_ok_and(is_nothing) => {}
                     // Transparent keys in kanata include the hold of the main layer
                     Some((y, x)) if key.is_transparent() && hold == dof.hold("main", pos) => {
                         rows[y][x] = "_".into();
@@ -340,10 +345,12 @@ impl Exporter<'_> {
                     Some(position) => {
                         let tap = self.tap(name, pos, key);
                         rows[position.0][position.1] = match hold {
-                            Some(hold) => self.alias(format!("hold-{name}-{y}-{x}"), |this| {
-                                let hold = this.held(hold);
-                                format!("(tap-hold $hold-time $hold-time {tap} {hold})")
-                            }),
+                            Some(hold) => {
+                                self.alias(format!("hold-{}-{y}-{x}", name_of(name)), |this| {
+                                    let hold = this.held(hold);
+                                    format!("(tap-hold $hold-time $hold-time {tap} {hold})")
+                                })
+                            }
                             None => tap,
                         };
                     }
@@ -369,7 +376,7 @@ impl Exporter<'_> {
         }
 
         let action = match key {
-            Key::Transparent => return "XX".into(),
+            Key::Transparent => "XX".into(),
             key => self.action(layer, key),
         };
         let shifted = dof.shift_layer().get_key(pos).unwrap_or(key);
@@ -393,21 +400,34 @@ impl Exporter<'_> {
         let dof = self.dof;
         let mut chords = String::new();
 
-        for (layer, combos) in &dof.combos().0 {
+        // The same keys can only be used once, also on different layers
+        let mut seen = Vec::new();
+        let mut combos = dof.combos().0.iter().collect::<Vec<_>>();
+        combos.sort_by_key(|(layer, _)| *layer != "main");
+
+        for (layer, combos) in combos {
             for (positions, output) in combos {
                 let keys = positions.iter().map(|pos| board.name(pos));
+                let keys = keys.collect::<Option<BTreeSet<_>>>();
+                let is_possible = |keys: &BTreeSet<_>| {
+                    layer != "shift"
+                        && !output.is_transparent()
+                        && keys.len() > 1
+                        && !seen.contains(keys)
+                };
 
-                match keys.collect::<Option<Vec<_>>>() {
-                    Some(keys) if layer != "shift" => {
+                match keys.filter(is_possible) {
+                    Some(keys) => {
                         let action = self.action(layer, output);
                         let others = layers.iter().filter(|other| **other != layer);
-                        let others = others.map(|other| other.as_str()).collect::<Vec<_>>();
+                        let others = others.map(|other| name_of(other)).collect::<Vec<_>>();
                         let _ = writeln!(
                             chords,
                             "  ({}) {action} {COMBO_TIMEOUT_MS} all-released ({})",
-                            keys.join(" "),
+                            keys.iter().copied().collect::<Vec<_>>().join(" "),
                             others.join(" ")
                         );
+                        seen.push(keys);
                     }
                     _ => {
                         let combo = format!("the combo for {output} on the {layer} layer");
@@ -429,11 +449,11 @@ impl Exporter<'_> {
             Key::Word(text) => self.type_text(text),
             Key::Special(special) => special_key(special).into(),
             Key::Layer { label } if label == "shift" => "lsft".into(),
-            Key::Layer { label } => format!("(layer-while-held {label})"),
+            Key::Layer { label } => format!("(layer-while-held {})", name_of(label)),
             Key::Magic { label } => self.magic(label),
             Key::OneShot(one_shot) => {
                 let name = match one_shot {
-                    OneShot::Layer { label } => format!("one-shot-layer-{label}"),
+                    OneShot::Layer { label } => format!("one-shot-layer-{}", name_of(label)),
                     modifier => format!("one-shot-{}", modifier.held()),
                 };
                 self.alias(name, |this| {
@@ -484,17 +504,31 @@ impl Exporter<'_> {
     }
 
     fn type_text(&mut self, text: &str) -> String {
+        if text.is_empty() {
+            return "XX".into();
+        }
+
+        // Pressing a key does nothing if the one before the word typed the same and is still down
+        let used = text.chars().filter_map(us_key).map(|(key, _)| key);
+        let release = used.collect::<BTreeSet<_>>().into_iter();
+        let release = release.map(|key| format!("(release-key {}) ", key_name(key)));
+        let release = release.collect::<String>();
+
         let keys = text.chars().flat_map(|c| self.keys(c));
-        format!("(macro {})", keys.collect::<Vec<_>>().join(" "))
+        let keys = keys.map(in_macro).collect::<Vec<_>>().join(" ");
+        format!("(multi {release}(macro {keys}))")
     }
 
     /// Characters on the shift layer that are typed without shift.
     fn unshifted(&self) -> impl Iterator<Item = char> {
         let main = self.dof.main_layer().keys();
         main.zip(self.dof.shift_layer().keys())
-            .filter(|(key, shifted)| key.is_char() && **shifted != key.shifted())
-            .filter_map(|(_, shifted)| shifted.char_output())
-            .filter(|c| matches!(us_key(*c), Some((_, false))))
+            .filter(|(key, shifted)| **shifted != key.shifted())
+            .flat_map(|(_, shifted)| match shifted {
+                Key::Word(text) => text.chars().collect(),
+                key => Vec::from_iter(key.char_output()),
+            })
+            .filter(|c| *c != ' ' && matches!(us_key(*c), Some((_, false))))
     }
 
     /// Types a character of the main layer, or what's in its place on the shift layer.
@@ -511,16 +545,30 @@ impl Exporter<'_> {
             return self.type_char(c);
         }
 
-        self.alias(format!("shift-{}", alias_name(c)), |this| {
-            let plain = this.type_char(c);
-            this.with_shift(plain, &shifted)
-        })
+        self.alias(
+            format!("shift-{}", name_of(c.encode_utf8(&mut [0; 4]))),
+            |this| {
+                let plain = this.type_char(c);
+                this.with_shift(plain, &shifted)
+            },
+        )
     }
 
     fn with_shift(&mut self, plain: String, shifted: &Key) -> String {
         let shifted = match shifted {
             Key::Empty => "XX".into(),
-            Key::Word(text) => self.type_text(text),
+            Key::Word(text) => {
+                let keys = text.chars().flat_map(|c| match us_key(c) {
+                    Some((key, false)) if key != ' ' => {
+                        vec![
+                            format!("(unshift {})", key_name(key)),
+                            self.marker(c).into(),
+                        ]
+                    }
+                    _ => self.keys(c),
+                });
+                format!("(macro {})", keys.collect::<Vec<_>>().join(" "))
+            }
             Key::Char(c) => match us_key(*c) {
                 // Shift is already held
                 Some((key, true)) => key.into(),
@@ -632,8 +680,7 @@ impl Exporter<'_> {
             return "XX".into();
         };
 
-        let name = label.chars().filter(|c| c.is_alphanumeric());
-        self.alias(format!("magic-{}", name.collect::<String>()), |this| {
+        self.alias(format!("magic-{}", name_of(label)), |this| {
             let mut rules = magic.rules().iter().collect::<Vec<_>>();
             rules.sort_by_key(|(lead, _)| std::cmp::Reverse(lead.chars().count()));
 
@@ -688,18 +735,22 @@ impl Exporter<'_> {
         });
         leads.sort_by_key(|lead| std::cmp::Reverse(lead.chars().count()));
 
-        self.alias(format!("swap-{}", alias_name(c)), |this| {
-            // Nothing swaps while shift is held
-            let mut switch = format!("(switch\n    (lsft rsft) {} break\n", this.typed(c));
-            for lead in leads {
-                if let (Some(after), Key::Char(o)) = (this.after(lead), adaptive.output(lead, &key))
-                {
-                    let action = this.type_char(*o);
-                    let _ = writeln!(switch, "    ({after}) {action} break");
+        self.alias(
+            format!("swap-{}", name_of(c.encode_utf8(&mut [0; 4]))),
+            |this| {
+                // Nothing swaps while shift is held
+                let mut switch = format!("(switch\n    (lsft rsft) {} break\n", this.typed(c));
+                for lead in leads {
+                    if let (Some(after), Key::Char(o)) =
+                        (this.after(lead), adaptive.output(lead, &key))
+                    {
+                        let action = this.type_char(*o);
+                        let _ = writeln!(switch, "    ({after}) {action} break");
+                    }
                 }
-            }
-            switch + &format!("    () {} break)", this.type_char(c))
-        })
+                switch + &format!("    () {} break)", this.type_char(c))
+            },
+        )
     }
 }
 
@@ -711,11 +762,21 @@ fn lowercase(c: char) -> char {
     }
 }
 
-/// Quotes, brackets and semicolons mean something to kanata.
-fn alias_name(c: char) -> String {
-    match c {
-        '(' | ')' | '"' | ';' => format!("u{:x}", c as u32),
+/// Spaces and some symbols can't be in the name of a layer or alias.
+fn name_of(text: &str) -> String {
+    let name = text.chars().map(|c| match c {
+        '(' | ')' | '"' | ';' | '#' | '|' | '$' | '@' => format!("u{:x}", c as u32),
+        c if c.is_whitespace() || c.is_control() => format!("u{:x}", c as u32),
         c => c.into(),
+    });
+    name.collect()
+}
+
+/// Just a number is a delay in a macro.
+fn in_macro(key: String) -> String {
+    match key.parse::<u8>() {
+        Ok(digit) => format!("Digit{digit}"),
+        Err(_) => key,
     }
 }
 
