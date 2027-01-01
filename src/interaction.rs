@@ -171,14 +171,13 @@ impl Dof {
             pos: pos2,
         } = keypos2.into();
 
-        let key = |layer: &str, pos| {
-            self.layer(layer)
-                .ok_or_else(|| DE::LayerDoesntExist(layer.into()))?
-                .get_key(pos)
-                .cloned()
+        let layer = |name: &str| {
+            self.layer(name)
+                .ok_or_else(|| DE::LayerDoesntExist(name.into()))
         };
-        let key1 = key(&layer_name1, pos1)?;
-        let key2 = key(&layer_name2, pos2)?;
+        let (layer1, layer2) = (layer(&layer_name1)?, layer(&layer_name2)?);
+        let key1 = layer1.get_key(pos1)?.clone();
+        let key2 = layer2.get_key(pos2)?.clone();
 
         let hold = |layer, pos| match self.0.hold.get(layer) {
             Some(hold) => hold.get_key(pos).cloned(),
