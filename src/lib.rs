@@ -58,12 +58,12 @@ impl Dof {
         &self.0.authors
     }
 
-    /// Get the [`KeyboardType`](crate::dofinitions::KeyboardType) of the layout.
+    /// Get the physical key for each key of the layout.
     pub const fn board(&self) -> &PhysicalKeyboard {
         &self.0.board
     }
 
-    /// Get the [`KeyboardType`](crate::dofinitions::KeyboardType) of the layout. `Custom::("")`
+    /// Get the [`FormFactor`] of the layout. `Custom::("")`
     /// if a custom physical keyboard was provided.
     pub fn form_factor(&self) -> FormFactor {
         match &self.0.parsed_board {
@@ -235,7 +235,7 @@ impl Dof {
             .collect()
     }
 
-    /// Returns a [`DofInner`] which has public fields. This is useful for converting to/from your
+    /// Returns a [`DofInternal`] which has public fields. This is useful for converting to/from your
     /// own layout data types.
     pub fn into_inner(self) -> DofInternal {
         self.0
@@ -395,6 +395,9 @@ impl TryFrom<DofIntermediate> for DofInternal {
 
 impl From<DofInternal> for DofIntermediate {
     fn from(mut dof: DofInternal) -> DofIntermediate {
+        // Before removing the shift layer, because it can have combos even if it's generated
+        let combos = dof.combos.into_parse_combos(&dof.layers);
+
         if dof.has_generated_shift {
             dof.layers.remove("shift");
         }
@@ -430,13 +433,7 @@ impl From<DofInternal> for DofIntermediate {
             ),
         };
 
-        let anchor = match &dof.parsed_board {
-            ParseKeyboard::Named(n) => match n.anchor() {
-                a if a == dof.anchor => None,
-                a => Some(a),
-            },
-            _ => None,
-        };
+        let anchor = (dof.anchor != dof.parsed_board.anchor()).then_some(dof.anchor);
 
         let magic = match dof.magic.is_empty() {
             false => Some(dof.magic),
@@ -457,8 +454,6 @@ impl From<DofInternal> for DofIntermediate {
             false => Some(dof.hold),
             true => None,
         };
-
-        let combos = dof.combos.into_parse_combos(&dof.layers);
 
         DofIntermediate {
             name: dof.name,
@@ -490,7 +485,7 @@ enum DofErrorInner {
     IncompatibleLayerShapes(Vec<String>),
     #[error("The layer shapes do not match the fingering shape")]
     IncompatibleFingeringShape,
-    #[error("The provided layout + anchor don't fit within the given fingering")]
+    #[error("The provided layout + anchor don't fit on the board")]
     LayoutDoesntFit,
     #[error("The anchor provided is bigger than the layout it is used for")]
     AnchorBiggerThanLayout,
@@ -564,7 +559,7 @@ enum DofErrorInner {
     #[error("the provided layer name '{0}' is invalid")]
     LayerDoesntExist(String),
     #[error("the given position ({0}, {1}) is not available on the keyboard")]
-    InvalidPosition(u8, u8),
+    InvalidPosition(usize, usize),
 
     #[error("{0}")]
     Infallible(#[from] std::convert::Infallible),
@@ -581,7 +576,7 @@ use DofErrorInner as DErr;
 
 type Result<T> = std::result::Result<T, DofError>;
 
-/// The main error struct of the library. Internally it uses a Box containing [`DofErrorInner`](crate::DofErrorInner)
+/// The main error struct of the library. Internally it uses a Box containing `DofErrorInner`
 /// to save space.
 #[derive(Debug, Error, PartialEq)]
 #[error("{0}")]
@@ -698,6 +693,10 @@ pub trait Keyboard {
             .map(|r| r.get(offset_x..).ok_or(DErr::AnchorBiggerThanLayout.into()))
             .collect::<Result<Vec<_>>>()?;
 
+        if desired_shape.row_count() > anchor_resized.len() {
+            return Err(DErr::LayoutDoesntFit.into());
+        }
+
         anchor_resized
             .into_iter()
             .zip(desired_shape.into_inner())
@@ -739,7 +738,10 @@ keyboard_conv!(Finger, FingeringStrAsRow);
 /// explicit through providing a list of fingerings for each key, or implicit, by providing a name.
 #[serde_as]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "expected the name of a fingering like `angle`, or rows with a finger like `LP` or `0` for each key"
+)]
 pub enum ParsedFingering {
     /// Covers the case where fingering is specified explicitly for each key
     Explicit(Fingering),
@@ -890,7 +892,7 @@ impl<'a> DescriptiveKey<'a> {
         self.finger.is_on_left_hand()
     }
 
-    /// Check if the key is on left hand, including left thumb.
+    /// Check if the key is on right hand, including right thumb.
     pub const fn is_on_right_hand(&self) -> bool {
         self.finger.is_on_right_hand()
     }
@@ -986,7 +988,7 @@ impl DofIntermediate {
 
     /// If not provided, will generate a default shift layer with some sane defaults. This is useful
     /// if your shift layer isn't doing anything special. The defaults are:
-    /// * Letters are uppercased, unless their uppercase version spans multiple characters,
+    /// * Letters are uppercased. If that gives multiple characters it becomes a word, so `ß` becomes `SS`,
     /// * Symbols and numbers are given their qwerty uppercase. This means that `7` becomes `&`, `'`
     ///   becomes `"`, `[` becomes `{`, etc,
     /// * Special keys become Transparent.
@@ -1019,7 +1021,8 @@ impl DofIntermediate {
             });
         let layers_dont_exist = layer_keys
             .chain(one_shot)
-            .filter(|label| !self.layers.contains_key(*label))
+            // Without a shift layer, one is generated later
+            .filter(|label| *label != "shift" && !self.layers.contains_key(*label))
             .map(String::from)
             .collect::<Vec<_>>();
 
@@ -2262,6 +2265,95 @@ mod tests {
         assert_eq!(holds(&dof, "nav"), [None, None, None, some("esc"), None]);
     }
 
+    fn assert_round_trip(json: &str) {
+        let dof = serde_json::from_str::<Dof>(json).unwrap();
+        let saved = serde_json::to_string(&dof).unwrap();
+        assert_eq!(serde_json::from_str::<Dof>(&saved).unwrap(), dof, "{saved}");
+    }
+
+    #[test]
+    fn examples_round_trip() {
+        for json in [
+            include_str!("../example_dofs/aptmak.dof"),
+            include_str!("../example_dofs/buggy.dof"),
+            include_str!("../example_dofs/home_row_mods.dof"),
+            include_str!("../example_dofs/maximal.dof"),
+            include_str!("../example_dofs/minimal_valid.dof"),
+            include_str!("../example_dofs/opal.dof"),
+            include_str!("../example_dofs/us_international.dof"),
+        ] {
+            assert_round_trip(json);
+        }
+    }
+
+    #[test]
+    fn anchor_round_trip() {
+        for (board, anchor) in [
+            (r#""ansi""#, "[0, 0]"),
+            (r#""ansi""#, "[1, 1]"),
+            (r#""ansi""#, "[2, 1]"),
+            (r#""ortho""#, "[1, 0]"),
+            (r#"["k k k", "k k k"]"#, "[0, 0]"),
+            (r#"["k k k", "k k k"]"#, "[1, 1]"),
+            (r#"[["0 0.5"], ["0 1.5", "1 1.5", "2 1.5"]]"#, "[1, 1]"),
+        ] {
+            assert_round_trip(&format!(
+                r#"{{
+                    "name": "Anchor",
+                    "board": {board},
+                    "anchor": {anchor},
+                    "layers": {{ "main": ["a b"] }},
+                    "fingering": ["0 1"]
+                }}"#
+            ));
+        }
+    }
+
+    #[test]
+    fn layouts_with_too_many_rows() {
+        let load = |board: &str, fingering: &str| {
+            let json = format!(
+                r#"{{
+                    "name": "Rows",
+                    "board": {board},
+                    "layers": {{ "main": ["a b", "c d", "e f", "g h", "i j"] }},
+                    "fingering": {fingering}
+                }}"#
+            );
+            serde_json::from_str::<Dof>(&json).map_err(|e| e.to_string())
+        };
+        let error = Err(DErr::LayoutDoesntFit.to_string());
+        let explicit = r#"["0 1", "0 1", "0 1", "0 1", "0 1"]"#;
+
+        assert_eq!(load(r#""ansi""#, r#""angle""#), error);
+        assert_eq!(load(r#""ortho""#, r#""traditional""#), error);
+        assert_eq!(load(r#""ortho""#, explicit), error);
+        assert_eq!(load(r#"["k k", "k k", "k k", "k k"]"#, explicit), error);
+
+        let dof = load(r#"["k k", "k k", "k k", "k k", "k k"]"#, explicit).unwrap();
+        assert_eq!(dof.keys().len(), 20);
+    }
+
+    #[test]
+    fn combos_round_trip() {
+        for (layer, combo) in [
+            ("main", "a x"),
+            ("main", "e e-2"),
+            ("main", "e-2 e-3"),
+            ("main", "x-2-1 x-2"),
+            ("shift", "A E-3"),
+        ] {
+            assert_round_trip(&format!(
+                r#"{{
+                    "name": "Combos",
+                    "board": "ansi",
+                    "layers": {{ "main": ["a e", "x x-2 e x", "e"] }},
+                    "combos": {{ "{layer}": {{ "{combo}": "y" }} }}
+                }}"#
+            ));
+        }
+    }
+
     #[test]
     fn hold_round_trip() {
         for hold in [
@@ -2313,6 +2405,39 @@ mod tests {
             serde_json::from_str::<Dof>(json).unwrap_err().to_string(),
             DErr::LayersNotFound(vec!["sym".into()]).to_string()
         );
+    }
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        let error = |board: &str, fingering: &str| {
+            let json = format!(
+                r#"{{
+                    "name": "Error",
+                    "board": {board},
+                    "layers": {{ "main": ["a"] }}
+                    {fingering}
+                }}"#
+            );
+            serde_json::from_str::<Dof>(&json).unwrap_err().to_string()
+        };
+
+        let moonlander = DErr::UnknownKeyboardType(FormFactor::Custom("moonlander".into()));
+        assert_eq!(error(r#""moonlander""#, ""), moonlander.to_string());
+        for board in [r#"["k x"]"#, r#"[["1"]]"#] {
+            assert!(error(board, "").contains("expected the name of a board"));
+        }
+        let finger = error(r#""ansi""#, r#", "fingering": ["LQ"]"#);
+        assert!(finger.contains("a finger like"), "{finger}");
+    }
+
+    #[test]
+    fn shift_as_a_layer_key() {
+        for keys in ["a @shift", "a !@shift"] {
+            assert_round_trip(&format!(
+                r#"{{ "name": "Shift", "board": "ansi", "layers": {{ "main": ["{keys}"] }} }}"#
+            ));
+        }
+        assert!(with_hold(r#"{ "main": ["~ @shift ~ ~ ~"] }"#).is_ok());
     }
 
     #[test]

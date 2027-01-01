@@ -1,7 +1,10 @@
 //! Types on exported layouts with kanata itself, and compares the output with what libdof says each
 //! key types.
 
-use dof_convert::{Export, Format, export};
+mod common;
+
+use common::{Random, press};
+use dof_convert::{Export, Format, Options, export};
 use kanata_state_machine::{
     Kanata,
     oskbd::{KeyEvent, KeyValue},
@@ -70,7 +73,7 @@ fn dof(json: &str) -> Dof {
 }
 
 fn kanata(json: &str) -> Export {
-    export(&dof(json), Format::Kanata).unwrap()
+    export(&dof(json), Format::Kanata, &Options::default()).unwrap()
 }
 
 /// Presses keys, and returns what a system set to US qwerty would type.
@@ -108,6 +111,8 @@ fn simulate(config: &str, events: &[(&str, KeyValue)]) -> String {
                     "Slash" => '/',
                     "SColon" => ';',
                     "Minus" => '-',
+                    "Enter" => '\n',
+                    "Tab" => '\t',
                     name if name.starts_with("Kb") => name.chars().last().unwrap(),
                     name if name.len() == 1 => name.to_lowercase().chars().next().unwrap(),
                     name => panic!("unexpected output {name}"),
@@ -139,53 +144,6 @@ fn hold(key: &str) -> Vec<(&str, KeyValue)> {
 fn type_keys(config: &str, keys: &str) -> String {
     let events = keys.split_whitespace().flat_map(tap).collect::<Vec<_>>();
     simulate(config, &events)
-}
-
-/// What a key types after this text, and whether it only repeats the last character.
-fn press(dof: &Dof, history: &str, key: &Key, shift: bool) -> (Option<char>, bool) {
-    let shifted = |key: &Key| {
-        let main = dof.main_layer().keys();
-        main.zip(dof.shift_layer().keys())
-            .find(|(main, _)| *main == key)
-            .map_or_else(|| key.shifted(), |(_, shifted)| shifted.clone())
-            .char_output()
-    };
-
-    match key {
-        Key::Magic { label } => {
-            // The case is ignored, but only letters have one
-            let lower = history.to_lowercase();
-            let rules = dof.magic().key(label).unwrap().rules().iter();
-            let rule = rules
-                .filter(|(lead, _)| lower.ends_with(*lead))
-                .max_by_key(|(lead, _)| lead.len());
-            let Some((lead, output)) = rule else {
-                return (None, false);
-            };
-
-            let c = output.chars().next();
-            let c = if shift {
-                c.and_then(|c| shifted(&Key::Char(c)))
-            } else {
-                c
-            };
-            (c, lead == output)
-        }
-        Key::Special(_) => (Some(' '), false),
-        key if shift => (shifted(key), false),
-        key => (dof.adaptive().output(history, key).char_output(), false),
-    }
-}
-
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % n as u64) as usize
-    }
 }
 
 /// How to type capitals.
@@ -424,6 +382,34 @@ fn layers_and_combos() {
 }
 
 #[test]
+fn says_which_combos_are_lost() {
+    let config = kanata(
+        r#"{
+            "name": "Combos",
+            "board": "ansi",
+            "layers": { "abc": ["1 2 3"], "main": ["a b c"] },
+            "combos": {
+                "abc": { "1 2": "4", "2 3": "5" },
+                "main": { "a b": "x", "b a": "y", "a": "z", "a a": "z", "a c": "*" }
+            },
+            "fingering": ["0 1 2"]
+        }"#,
+    );
+    assert_eq!(
+        config.lost,
+        [
+            "the combo for z on the main layer",
+            "the combo for z on the main layer",
+            "the combo for * on the main layer",
+            "the combo for y on the main layer",
+            "the combo for 4 on the abc layer",
+        ]
+    );
+    let chord = ["q", "w"].map(|key| (key, KeyValue::Press));
+    assert_eq!(simulate(&config.text, &chord), "x");
+}
+
+#[test]
 fn keys_the_layout_does_not_mention_stay() {
     let config = kanata(
         r#"{
@@ -437,6 +423,137 @@ fn keys_the_layout_does_not_mention_stay() {
 
     assert!(config.contains("lctl lmet lalt spc r "), "{config}");
     assert_eq!(type_keys(&config, "q ralt p"), "erp");
+}
+
+#[test]
+fn numbers_in_words() {
+    let config = kanata(
+        r#"{
+            "name": "Numbers",
+            "board": "ansi",
+            "layers": { "main": ["a &mgc 2nd v12"] },
+            "magic": { "mgc": { "a": "0b1" } },
+            "fingering": ["0 1 2 3"]
+        }"#,
+    );
+    assert_eq!(type_keys(&config.text, "q w e r"), "a0b12ndv12");
+}
+
+#[test]
+fn labels_with_symbols() {
+    let labels = [
+        "*", "!", "m-1", "m1", "a(", "b)", "c\"", "d;", "$e", "#|", "@g", "'", "é",
+    ];
+    for [first, second] in labels.map(|label| [label, "other"]).into_iter().chain([
+        ["*", "!"],
+        ["m-1", "m1"],
+        ["a(", "a)"],
+    ]) {
+        let json = serde_json::json!({
+            "name": "Labels",
+            "board": "ansi",
+            "layers": {
+                "main": [format!("a &{first} &{second} @{first} !@{second}")],
+                first: ["1 * * * *"],
+                second: ["2 * * * *"],
+                "my layer": ["3 * * * *"]
+            },
+            "magic": { first: { "a": "x" }, second: { "a": "y" } },
+            "fingering": ["0 1 2 3 4"]
+        });
+        let config = kanata(&json.to_string());
+        assert_eq!(config.lost, Vec::<String>::new());
+
+        assert_eq!(
+            type_keys(&config.text, "q w q e"),
+            "axay",
+            "{first} {second}"
+        );
+        let mut events = vec![("r", KeyValue::Press)];
+        events.extend(tap("q"));
+        events.push(("r", KeyValue::Release));
+        events.extend(["t", "q", "q"].into_iter().flat_map(tap));
+        assert_eq!(simulate(&config.text, &events), "12a", "{first} {second}");
+    }
+}
+
+#[test]
+fn rules_with_enter_tab_and_nothing() {
+    let config = kanata(
+        r#"{
+            "name": "Whitespace",
+            "board": "ansi",
+            "layers": { "main": ["a b c d &mgc ret"] },
+            "magic": { "mgc": { "a": "\n", "b": "\tx\n", "c": "", "d": " y", "\n": "z" } },
+            "fingering": ["0 1 2 3 4 5"]
+        }"#,
+    );
+    assert_eq!(config.lost, Vec::<String>::new());
+    assert_eq!(
+        type_keys(&config.text, "q t w t e t r t y t"),
+        "a\nb\tx\ncd y\nz"
+    );
+}
+
+#[test]
+fn words_on_the_shift_layer() {
+    let config = kanata(
+        r#"{
+            "name": "Shift",
+            "board": "ansi",
+            "layers": { "main": ["a qu &mgc ~ spc"], "shift": ["A Qu, * ! x"] },
+            "magic": { "mgc": { "u": "e", ",": "a", "!": "a", "x": "e" } },
+            "fingering": ["0 1 2 3 4"]
+        }"#,
+    );
+    assert_eq!(config.lost, Vec::<String>::new());
+
+    let shifted = |key| {
+        let press = vec![("lsft", KeyValue::Press)];
+        [press, tap(key).to_vec(), vec![("lsft", KeyValue::Release)]].concat()
+    };
+    for (key, expected) in [("w", "Qu,a"), ("r", "!a"), ("t", "xe")] {
+        let events = [shifted(key), tap("e").to_vec()].concat();
+        assert_eq!(simulate(&config.text, &events), expected);
+    }
+    assert_eq!(type_keys(&config.text, "w e r t"), "que ");
+
+    // Shift still works for what comes after it
+    let mut events = shifted("w");
+    events.splice(3.., [tap("q").to_vec(), tap("q").to_vec()].concat());
+    assert_eq!(simulate(&config.text, &events), "Qu,AA");
+}
+
+#[test]
+fn words_with_a_key_that_is_still_down() {
+    let config = kanata(
+        r#"{
+            "name": "Held",
+            "board": "ansi",
+            "layers": { "main": ["l ing n &mgc 1 é", "spc a i"] },
+            "magic": { "mgc": { "l": "ly", "n": "ion", "1": "11", "é": "éé", " ": "a b" } },
+            "combos": { "main": { "a i": "and" } },
+            "fingering": ["0 1 2 3 4 5", "0 1 2"]
+        }"#,
+    )
+    .text;
+
+    for (first, second, expected) in [
+        ("q", "r", "lly"),
+        ("e", "r", "nion"),
+        ("e", "w", "ning"),
+        ("t", "r", "111"),
+        ("y", "r", "ééé"),
+        ("a", "r", " a b"),
+    ] {
+        let press = [first, second].map(|key| (key, KeyValue::Press));
+        let release = [first, second].map(|key| (key, KeyValue::Release));
+        let events = [press, release, tap("q")].concat();
+        assert_eq!(simulate(&config, &events), format!("{expected}l"));
+    }
+    let chord = ["s", "d"].map(|key| (key, KeyValue::Press));
+    let release = ["s", "d"].map(|key| (key, KeyValue::Release));
+    assert_eq!(simulate(&config, &[chord, release].concat()), "and");
 }
 
 #[test]

@@ -10,6 +10,7 @@ It has a set amount of (sometimes `optional*`) fields:
 * `year*`: year the layout was created.
 * `description*`: string containing a description of the layout.
 * `link*`: url to a page with more information about the layout.
+* `languages{}*`: the languages the layout is made for with how important each one is, for example `{ "English": 70, "Dutch": 30 }`. It's `{ "English": 100 }` if it isn't specified.
 
 * `layers{}`: specifies all layers on the layout. They're of the form of `name: <layer>` where each layer is an array of rows specified by a string consisting of keys delimited by any amount of whitespace. They work like the following:
     * If the string length is 1, output:
@@ -25,7 +26,7 @@ It has a set amount of (sometimes `optional*`) fields:
         * A layer key if it leads with an `@`, for example `@altgr`,
         * A magic key or dead key if it leads with an `&`, for example `&mgc`. The label can be specified in either `magic` or `dead`,
         * A one-shot key if it's a `!` followed by `shift`, `ctrl`, `alt`, `meta` (or another identifier for them) or a layer key, for example `!sft` or `!@altgr`. It applies to the next key that is pressed, and works like the normal key while it's held. Other text with a `!` is a word,
-        * A word key with its first character removed if it leads with `#`, `\\#` or`\\@`, for example `\\@altgr` would output `@altgr` rather than become an altgr layer key, and `#!sft` would output `!sft`,
+        * A word key with its first character removed if it leads with `#`, `\\#`, `\\@` or `\\&`, for example `\\@altgr` would output `@altgr` rather than become an altgr layer key, and `#!sft` would output `!sft`,
         * A word key, which outputs multiple characters at the same time, otherwise.
 
     * If the string is any of these modifier values:
@@ -39,6 +40,7 @@ It has a set amount of (sometimes `optional*`) fields:
         * `ctrl`, `ctl`, `ct` => `Ctrl`,
         * `alt`, `lalt`, `ralt`, `lt` => `Alt`,
         * `meta`, `mta`, `met`, `mt`, `super`, `sup`, `sp` => `Meta`,
+        * `menu`, `mnu`, `mn` => `Menu`,
         * `fn` => `Fn`,
         * `backspace`, `bksp`, `bcsp`, `bsp` => `Backspace`,
         * `del` => `Del`
@@ -56,7 +58,7 @@ It has a set amount of (sometimes `optional*`) fields:
 
     * A full specification. They're specified as an array of arrays, containing each key as a string. Each string contains 2 to four numbers specified by whitespace: `"1 2.5"` specifies `(x, y) = (1, 2.5)`, where further numbers specify the width and height respectively.
 
-* `anchor[]*`: Specifies where on the physical board the actual layers 'anchor' on. For example, if you wanted to place a 3x10 matrix on an `ansi` or `iso` board, the anchor is one from the top, and one from the left so `[1, 1]`. There are default anchors for the preset boards, but you are required to provide an anchor for custom boards.
+* `anchor[]*`: Specifies where on the physical board the actual layers 'anchor' on. For example, if you wanted to place a 3x10 matrix on an `ansi` or `iso` board, the anchor is one from the left, and one from the top so `[1, 1]`. The one from the left goes first. If it isn't specified, the anchor is `[1, 1]` for `ansi` and `iso` and `[0, 0]` for every other board. The board needs to have a key for every key of the layout.
 
 * `fingering`: specifies which finger presses which key. For known boards (`iso`, `ansi` etc) you can specify a known name:
     * `board: "ansi"` where the main layer shape starts at qwerty `q`, allowed fingerings are `traditional`, `standard`, `angle`

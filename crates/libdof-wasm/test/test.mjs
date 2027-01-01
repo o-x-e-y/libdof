@@ -293,7 +293,6 @@ test("set_key() updates the key at a position", () => {
   const dof = new Dof(minimalValid);
   const layer = dof.main_layer();
   layer.set_key(0, 0, "z");
-  // get_key() returns a serde-serialized plain object {kind, value}
   const updated = layer.get_key(0, 0);
   assert(updated !== undefined);
   assert(updated.char_output() === "z", `expected value "z", got ${updated.char_output()}`);
@@ -320,6 +319,14 @@ test("is_char / is_word / is_empty / is_transparent are booleans", () => {
   assert(typeof key.is_transparent() === "boolean");
   assert(typeof key.is_layer() === "boolean");
   assert(typeof key.is_magic() === "boolean");
+});
+
+test("kind and value", () => {
+  const key = (text) => `${new Key(text).kind} ${new Key(text).value}`;
+  assert(key("a") === "Char a", `got ${key("a")}`);
+  assert(key("shift") === "Special sft", `got ${key("shift")}`);
+  assert(key("!@num") === "OneShot !@num", `got ${key("!@num")}`);
+  assert(key("~") === "Empty ~", `got ${key("~")}`);
 });
 
 test("char key: char_output defined, word_output undefined", () => {
@@ -760,7 +767,6 @@ console.log("\nDof – swap()");
 
 test("swap() exchanges two keys", () => {
   const dof = new Dof(minimalValid);
-  // get_key() returns a serde-serialized plain object {kind, value}
   const before0 = dof.main_layer().get_key(0, 0).value;
   const before1 = dof.main_layer().get_key(0, 1).value;
   dof.swap("main", 0, 0, "main", 0, 1);
@@ -768,6 +774,7 @@ test("swap() exchanges two keys", () => {
   const after1 = dof.main_layer().get_key(0, 1).value;
   assert(after0 === before1, `after swap: pos(0,0) should be '${before1}', got '${after0}'`);
   assert(after1 === before0, `after swap: pos(0,1) should be '${before0}', got '${after1}'`);
+  assert(before0 === "q" && before1 === "w", `expected 'q' and 'w', got '${before0}' and '${before1}'`);
 });
 
 test("swap() on same position is a no-op", () => {

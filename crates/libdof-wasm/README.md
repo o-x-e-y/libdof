@@ -11,9 +11,7 @@ npm install libdof
 ## Usage
 
 ```js
-import init, { Dof, DofIntermediate } from "libdof";
-
-await init();
+import { Dof, DofIntermediate } from "libdof";
 
 const dof = new Dof(dofJsonString); // throws on invalid input
 
@@ -22,11 +20,12 @@ console.log(dof.authors());     // string[]
 console.log(dof.year());        // number | undefined
 console.log(dof.description()); // string | undefined
 console.log(dof.link());        // string | undefined
-console.log(dof.languages());   // string[]
-console.log(dof.form_factor()); // e.g. "Standard" | "Angle" | ...
+console.log(dof.languages());   // Language[] — { language, weight }
+console.log(dof.form_factor()); // "ansi" | "iso" | "ortho" | "colstag", or "" for a custom board
 ```
 
-The WASM binary must be initialized before use. With a bundler (Vite, webpack, rollup) the `await init()` call is all that's needed.
+The package is made for a bundler that can import `.wasm` files. Some need a plugin for that, like
+`vite-plugin-wasm` for Vite.
 
 ### Layers
 
@@ -36,21 +35,24 @@ const shift = dof.shift_layer(); // Layer
 const sym = dof.layer("sym");    // Layer | undefined
 
 // Layer methods
-main.rows();        // Key[][] — all rows
+main.rows();        // { kind, value }[][] — all rows, as plain objects
 main.keys();        // Key[] — all keys in row-major order
-main.shape();       // number[] — keys per row
+main.shape();       // Uint32Array — keys per row
 main.row_count();   // number
 main.get_key(0, 4); // Key | undefined
 main.set_key(0, 4, "a"); // mutates, throws on invalid pos
 
-// dof.layers() returns a plain Record<string, Key[][]> for all layers
+// dof.layers() returns a Map<string, string[]> with the rows of all layers, written like in a .dof
 ```
 
 ### Key types
 
 ```js
-// Key has a `kind` field ("Char" | "Word" | "Special" | "Layer" | "Magic" | "OneShot" | "Empty" |
-// "Transparent") and convenience methods. Both magic keys and dead keys have the kind "Magic":
+// Both magic keys and dead keys have the kind "Magic"
+key.kind             // "Char" | "Word" | "Special" | "Layer" | "Magic" | "OneShot" | "Empty" | "Transparent"
+key.value            // string — how it's written in a .dof, like "a", "sft" or "@sym"
+
+// Keys in rows(), rules(), combos() and dead_sequences() are plain objects with only the two above
 key.is_char()        // boolean
 key.is_word()        // boolean
 key.is_empty()       // boolean
@@ -71,21 +73,20 @@ key.magic_label()    // string | undefined
 // PhysicalKey has { x, y, width, height } (all numbers)
 dof.board();     // PhysicalKey[][] — physical key positions
 
-// Finger is an enum: LP | LR | LM | LI | LT | RT | RI | RM | RR | RP
-dof.fingering(); // Finger[][]
+dof.fingering(); // string[][] — "LP" | "LR" | "LM" | "LI" | "LT" | "RT" | "RI" | "RM" | "RR" | "RP"
 
-dof.anchor();         // [number, number] — [x, y] anchor offset
-dof.shape();          // number[] — keys per row
-dof.fingering_name(); // string | undefined — named fingering e.g. "standard"
+dof.anchor();         // Anchor — { x, y }
+dof.shape();          // Uint32Array — keys per row
+dof.fingering_name(); // string | undefined — "traditional" or "angle"
 ```
 
 ### Key lookups
 
 ```js
-// KeyPos has { layer: string, pos: Pos } where Pos has { row, col }
+// KeyPos has layer() and pos(), where Pos has { row, col }
 dof.get("a");       // KeyPos[] — all positions of key "a" across all layers
 dof.tower(0, 4);    // Key[] — all keys at (row=0, col=4) across all layers
-dof.finger(0, 4);   // Finger | undefined
+dof.finger(0, 4);   // Finger | undefined — a number, Finger.LI is 3
 ```
 
 ### DescriptiveKey
@@ -127,11 +128,11 @@ const magic = dof.magic(); // Magic
 magic.labels();          // string[]
 magic.len();             // number
 magic.is_empty();        // boolean
-magic.keys();            // Record<string, { label: string, rules: Record<string, string> }>
+magic.keys();            // Map<string, { label: string, rules: Map<string, string> }>
 
 const mgc = magic.key("mgc"); // MagicKey | undefined
 mgc.label();             // string
-mgc.rules();             // Record<string, string>
+mgc.rules();             // Map<string, string>
 mgc.leading();           // string[] — input keys
 mgc.outputs();           // string[] — output values
 mgc.rule("a");           // string | undefined
@@ -183,9 +184,9 @@ dof.hold("main", 1, 0);
 ### Combos
 
 ```js
-// Record<string, Array<{ positions: Pos[], output: Key }>>
+// Map<string, Array<{ positions: Pos[], output: Key }>>
 const combos = dof.combos();
-for (const [layer, entries] of Object.entries(combos)) {
+for (const [layer, entries] of combos) {
   for (const { positions, output } of entries) {
     console.log(layer, positions, output);
   }
@@ -196,7 +197,7 @@ for (const [layer, entries] of Object.entries(combos)) {
 
 ```js
 // Swaps keys at two positions (can be different layers)
-dof.swap("main", 0, 0, "main", 0, 1); // throws on invalid position
+dof.swap("main", 0, 0, "main", 0, 1); // throws if they can't be swapped
 
 // Serialize back to .dof JSON
 const json = dof.serialize();

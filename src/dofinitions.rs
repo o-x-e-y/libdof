@@ -247,7 +247,7 @@ impl OneShot {
 ///       implementation itself,
 ///     - `Key::Layer` if it leads with an `@`.
 ///     - `Key::OneShot` if it leads with a `!`, followed by shift, ctrl, alt, meta or a layer key,
-///     - `Key::Word` with its first character removed if it starts with `#`, `\\#` or`\\@`,
+///     - `Key::Word` with its first character removed if it starts with `#`, `\\#`, `\\@` or `\\&`,
 ///     - `Key::Word` otherwise.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
@@ -465,6 +465,8 @@ where
             },
             _ if let Some(one_shot) = s
                 .strip_prefix('!')
+                // Reading them one at a time overflows the stack
+                .filter(|held| !held.starts_with('!'))
                 .map(Key::from)
                 .and_then(self::OneShot::new) =>
             {
@@ -567,6 +569,11 @@ pub enum FormFactor {
 
 impl FormFactor {
     /// Get the shape of a certain keyboard type.
+    ///
+    /// # Panics
+    ///
+    /// If the form factor is [`Custom`](Self::Custom), which every board without a name has. Use
+    /// [`Dof::shape`](crate::Dof::shape) for the shape of a layout.
     pub fn shape(&self) -> Shape {
         self.fingering(&NamedFingering::Traditional)
             .unwrap()
@@ -628,6 +635,9 @@ impl FormFactor {
                 vec![LT, LT, LT, RT, RT, RT],
             ]
             .into(),
+            (FormFactor::Custom(_), _) => {
+                return Err(DofErrorInner::UnknownKeyboardType(self.clone()).into());
+            }
             (board, &f) => {
                 return Err(DofErrorInner::UnsupportedKeyboardFingeringCombo(
                     board.clone(),
@@ -726,6 +736,12 @@ mod tests {
         for word in ["!=", "!!", "!a", "!@", "!esc", "!rpt", "!word", "!!sft"] {
             assert_eq!(Key::from(word), Key::Word(word.into()));
         }
+    }
+
+    #[test]
+    fn long_word_of_exclamation_marks() {
+        let word = "!".repeat(100_000) + "sft";
+        assert_eq!(Key::from(&word), Key::Word(word));
     }
 
     #[test]

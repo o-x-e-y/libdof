@@ -94,9 +94,7 @@ impl PhysicalKey {
 
 impl std::fmt::Display for PhysicalKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let omit = |v: f64| v >= 0.999999 || v <= 1.000001;
-
-        match (omit(self.width), omit(self.height)) {
+        match (self.width == 1.0, self.height == 1.0) {
             (true, true) => write!(f, "{} {}", self.x, self.y),
             (false, true) => write!(f, "{} {} {}", self.x, self.y, self.width),
             (_, false) => write!(f, "{} {} {} {}", self.x, self.y, self.width, self.height),
@@ -116,9 +114,9 @@ impl FromStr for PhysicalKey {
 
         let vals = trimmed
             .split_whitespace()
-            .map(|s| s.parse::<f64>())
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|_| DE::KeyParseError(trimmed.into()))?;
+            .map(|s| s.parse::<f64>().ok().filter(|n| n.is_finite()))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| DE::KeyParseError(trimmed.into()))?;
 
         match vals.as_slice() {
             &[x, y] => Ok(Self::xy(x, y)),
@@ -162,10 +160,10 @@ pub struct RelativeKey {
 
 impl std::fmt::Display for RelativeKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.width {
-            1.0 => write!(f, "k"),
-            w if w.fract() == 0.0 => write!(f, "{}k", w as u64),
-            w => write!(f, "{w}k"),
+        match (self.width, self.has_key) {
+            (1.0, true) => write!(f, "k"),
+            (w, true) => write!(f, "{w}k"),
+            (w, false) => write!(f, "{w}"),
         }
     }
 }
@@ -174,19 +172,15 @@ impl FromStr for RelativeKey {
     type Err = DofError;
 
     fn from_str(s: &str) -> Result<Self> {
-        match s.strip_suffix('k') {
-            Some(s) if !s.is_empty() => Ok(Self {
-                width: s.parse::<f64>()?,
-                has_key: true,
-            }),
-            Some(_) => Ok(Self {
-                width: 1.0,
-                has_key: true,
-            }),
-            None => Ok(Self {
-                width: s.parse::<f64>()?,
-                has_key: false,
-            }),
+        let (width, has_key) = match s.strip_suffix('k') {
+            Some("") => (1.0, true),
+            Some(width) => (width.parse::<f64>()?, true),
+            None => (s.parse::<f64>()?, false),
+        };
+
+        match width.is_finite() {
+            true => Ok(Self { width, has_key }),
+            false => Err(DE::KeyParseError(s.into()).into()),
         }
     }
 }
@@ -250,7 +244,7 @@ impl TryFrom<FormFactor> for PhysicalKeyboard {
                 ];
 
                 // ISO enter. This is an approximation because in reality it is not actually a rectangle.
-                iso[1].push(PhysicalKey::xywh(13.75, 2.0, 1.5, 2.0));
+                iso[1].push(PhysicalKey::xywh(13.75, 1.0, 1.25, 2.0));
 
                 iso
             }
@@ -336,8 +330,9 @@ impl From<RelativeKeyboard> for PhysicalKeyboard {
 
 impl From<PhysicalKeyboard> for ParseKeyboard {
     fn from(board: PhysicalKeyboard) -> Self {
-        if board.inner().is_empty() {
-            return Self::Full(Default::default());
+        // Relative boards only have widths
+        if board.inner().is_empty() || board.keys().any(|key| key.height != 1.0) {
+            return Self::Full(board);
         }
 
         let relative_board = board
@@ -405,16 +400,19 @@ impl From<PhysicalKeyboard> for ParseKeyboard {
 
 /// Abstraction over the way an actual .dof file is allowed to represent a physical keyboard for a
 /// specific layout. Has three different ways of doing so.
-/// * `Named`: a [`KeyboardType`](crate::KeyboardType) name. If a custom name is provided,
+/// * `Named`: a [`FormFactor`] name. If a custom name is provided,
 /// the `Dof` can likely not be parsed.
 /// * `Relative`: a [`RelativeKeyboard`](crate::keyboard::RelativeKeyboard),
 /// * `Full`: a [`PhysicalKeyboard`](crate::keyboard::PhysicalKeyboard), which is what is converted
 /// to when converting to `Dof`.
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "expected the name of a board like `ansi`, rows like `k 2k 1 k`, or rows with a position like `1 2.5` for each key"
+)]
 pub enum ParseKeyboard {
-    /// * `Named`: a [`KeyboardType`](crate::KeyboardType) name. If a custom name is provided,
+    /// * `Named`: a [`FormFactor`] name. If a custom name is provided,
     /// the `Dof` can likely not be parsed.
     Named(#[serde_as(as = "DisplayFromStr")] FormFactor),
     // NamedAnchor(NamedKeyboard),
@@ -601,6 +599,64 @@ mod tests {
         println!("{parsed:?}");
 
         assert_matches!(parsed, ParseKeyboard::Relative(_))
+    }
+
+    #[test]
+    fn custom_keyboards_round_trip() {
+        for json in [
+            r#"["k 2k 1.5k 1 k 2.5 0.75k"]"#,
+            r#"[["0 0.5","1 0.5 1.5","2.5 0 1 2","3.5 0 -1.5 0.5"]]"#,
+        ] {
+            let board = serde_json::from_str::<ParseKeyboard>(json).unwrap();
+            assert_eq!(serde_json::to_string(&board).unwrap(), json);
+        }
+    }
+
+    #[test]
+    fn numbers_have_to_be_finite() {
+        for key in ["nan 0", "0 inf", "0 0 1e999", "0 0 1 -infinity"] {
+            assert_eq!(
+                key.parse::<PhysicalKey>(),
+                Err(DE::KeyParseError(key.into()).into())
+            );
+        }
+        for key in ["nank", "infk", "1e999"] {
+            assert_eq!(
+                key.parse::<RelativeKey>(),
+                Err(DE::KeyParseError(key.into()).into())
+            );
+        }
+    }
+
+    #[test]
+    fn keys_do_not_overlap() {
+        for form_factor in [
+            FormFactor::Ansi,
+            FormFactor::Iso,
+            FormFactor::Ortho,
+            FormFactor::Colstag,
+        ] {
+            let board = PhysicalKeyboard::try_from(form_factor.clone()).unwrap();
+            let keys = board.keys().collect::<Vec<_>>();
+            for (i, a) in keys.iter().enumerate() {
+                for b in &keys[..i] {
+                    let overlaps = a.x < b.x + b.width
+                        && b.x < a.x + a.width
+                        && a.y < b.y + b.height
+                        && b.y < a.y + a.height;
+                    assert!(!overlaps, "{form_factor}: {a} and {b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn heights_are_kept() {
+        let json = r#"[["0 0 1 2","1 0 1 1"],["1 1 1 1"]]"#;
+        let board = serde_json::from_str::<PhysicalKeyboard>(json).unwrap();
+        let parsed = ParseKeyboard::from(board.clone());
+
+        assert_eq!(PhysicalKeyboard::try_from(parsed), Ok(board));
     }
 
     #[test]

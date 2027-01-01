@@ -53,7 +53,7 @@ jobs:
       # Codeberg is often down, and that shouldn't block a release
       - name: Load exported layouts with mana2
         continue-on-error: true
-        run: cargo test -p dof-convert -- --ignored
+        run: cargo test -p dof-convert --test mana2 -- --ignored
 
   wasm:
     runs-on: ubuntu-latest

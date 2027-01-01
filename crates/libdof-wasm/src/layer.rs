@@ -22,6 +22,18 @@ impl Key {
         libdof::Key::from_str(key).unwrap().into()
     }
 
+    /// The type of the key, like `"Char"`, `"Special"` or `"OneShot"`.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        self.kind.clone()
+    }
+
+    /// The key as it's written in a `.dof`.
+    #[wasm_bindgen(getter)]
+    pub fn value(&self) -> String {
+        self.value.clone()
+    }
+
     /// Check if the key is of type [`Key::Char`](crate::dofinitions::Key::Char) which outputs
     /// a single character.
     pub fn is_char(&self) -> bool {
@@ -196,7 +208,7 @@ impl DescriptiveKey {
         libdof::Finger::from(self.finger).is_on_left_hand()
     }
 
-    /// Check if the key is on left hand, including left thumb.
+    /// Check if the key is on right hand, including right thumb.
     pub fn is_on_right_hand(&self) -> bool {
         libdof::Finger::from(self.finger).is_on_right_hand()
     }
